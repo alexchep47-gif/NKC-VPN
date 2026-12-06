@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -173,7 +173,6 @@ class HomeTab extends StatefulWidget {
 
 class _HomeTabState extends State<HomeTab> {
   bool connected = false;
-  // Demo values — real values come from server later
   double remainingGb = 0;
   double usedGb = 0;
   String? expiresAt;
@@ -209,7 +208,6 @@ class _HomeTabState extends State<HomeTab> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          // Grande carte Go restants
           Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -263,7 +261,6 @@ class _HomeTabState extends State<HomeTab> {
             ),
           ),
           const SizedBox(height: 12),
-          // Boutons Partager / Chaîne
           Row(
             children: [
               Expanded(
@@ -297,7 +294,6 @@ class _HomeTabState extends State<HomeTab> {
             ),
           ),
           const SizedBox(height: 20),
-          // 3 forfaits mis en avant
           const Text(
             'Forfaits populaires',
             style: TextStyle(
@@ -327,7 +323,6 @@ class _HomeTabState extends State<HomeTab> {
             token: widget.token,
           ),
           const SizedBox(height: 20),
-          // Connexion VPN
           Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -713,7 +708,7 @@ class _PartageTabState extends State<PartageTab> {
   bool httpOn = true;
   bool socksOn = true;
   bool stopOnVpnDisconnect = false;
-  String localIp = '192.168.43.1'; // placeholder — real IP later
+  String localIp = '192.168.43.1';
 
   @override
   Widget build(BuildContext context) {
@@ -742,7 +737,7 @@ class _PartageTabState extends State<PartageTab> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Wi-Fi NKC'),
                   value: wifiOn,
-                  activeColor: kGreen,
+                  activeThumbColor: kGreen,
                   onChanged: (v) => setState(() => wifiOn = v),
                 ),
                 Text(
