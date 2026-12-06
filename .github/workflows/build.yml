@@ -39,8 +39,8 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Build release APK (universal)
-        run: flutter build apk --release --build-name=2.1.1 --build-number=22
+      - name: Build release APK (universal, R8 on)
+        run: flutter build apk --release --build-name=2.1.2 --build-number=23
 
       - name: Prepare installable APK
         run: |
@@ -49,13 +49,11 @@ jobs:
             echo "APK not found at $SRC"
             exit 1
           fi
-          # Verify it is a real APK (ZIP with AndroidManifest)
           file "$SRC"
           unzip -l "$SRC" | head -n 20
-          # Copy with clear installable name
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.1.1.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.1.1.apk)
+          cp "$SRC" dist/NKC-VPN-v2.1.2.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.1.2.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           MAX_BYTES=$((70 * 1024 * 1024))
@@ -64,17 +62,16 @@ jobs:
             exit 1
           fi
           echo "Size OK (< 70 Mo)"
-          # Basic integrity: must contain AndroidManifest.xml
-          unzip -l dist/NKC-VPN-v2.1.1.apk | grep -q "AndroidManifest.xml" || {
+          unzip -l dist/NKC-VPN-v2.1.2.apk | grep -q "AndroidManifest.xml" || {
             echo "ERROR: APK missing AndroidManifest.xml"
             exit 1
           }
-          echo "APK structure OK"
+          echo "APK structure OK — R8 minify enabled"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.1.1
-          path: dist/NKC-VPN-v2.1.1.apk
+          name: NKC-VPN-v2.1.2
+          path: dist/NKC-VPN-v2.1.2.apk
           if-no-files-found: error
           retention-days: 14
