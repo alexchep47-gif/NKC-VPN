@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
+import '../services/admin_stats_service.dart';
 import '../services/update_service.dart';
 import '../theme/theme_controller.dart';
+import 'admin_dashboard.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({super.key, required this.token});
@@ -24,20 +26,20 @@ class _AccountPageState extends State<AccountPage> {
     setState(() => _checkingUpdate = false);
     if (info == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Impossible de vérifier les mises à jour pour le moment.')),
+        const SnackBar(content: Text('Impossible de verifier les mises a jour pour le moment.')),
       );
       return;
     }
     if (!info.isNewer) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tu as déjà la dernière version (${info.currentVersion}).')),
+        SnackBar(content: Text('Tu as deja la derniere version (${info.currentVersion}).')),
       );
       return;
     }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Mise à jour disponible'),
+        title: const Text('Mise a jour disponible'),
         content: Text('Version ${info.latestVersion} disponible.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
@@ -46,10 +48,55 @@ class _AccountPageState extends State<AccountPage> {
               Navigator.pop(ctx);
               UpdateService().openUpdate(info);
             },
-            child: const Text('Télécharger'),
+            child: const Text('Telecharger'),
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _openAdminGate() async {
+    final controller = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Espace administrateur'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Reserve aux 2 administrateurs NKC. Entre le code admin ou ton numero WhatsApp admin.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(
+                labelText: 'Code ou numero admin',
+                border: OutlineInputBorder(),
+              ),
+              obscureText: true,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Entrer'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (!AdminStatsService.isAdminCode(controller.text)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Acces refuse. Reserves aux administrateurs.')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const AdminDashboardPage()),
     );
   }
 
@@ -100,7 +147,7 @@ class _AccountPageState extends State<AccountPage> {
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: widget.token));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Token copié')),
+                            const SnackBar(content: Text('Token copie')),
                           );
                         },
                       ),
@@ -119,7 +166,7 @@ class _AccountPageState extends State<AccountPage> {
                   title: const Text('Mode sombre'),
                   subtitle: Text(
                     mode == ThemeMode.system
-                        ? 'Système'
+                        ? 'Systeme'
                         : (mode == ThemeMode.dark ? 'Sombre' : 'Clair'),
                   ),
                   value: mode == ThemeMode.dark ||
@@ -132,8 +179,8 @@ class _AccountPageState extends State<AccountPage> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.system_update, color: kGreen),
-                  title: const Text('Vérifier les mises à jour'),
-                  subtitle: const Text('Mises à jour style OTA (GitHub Releases)'),
+                  title: const Text('Verifier les mises a jour'),
+                  subtitle: const Text('Mises a jour style OTA (GitHub Releases)'),
                   trailing: _checkingUpdate
                       ? const SizedBox(
                           width: 20,
@@ -143,13 +190,20 @@ class _AccountPageState extends State<AccountPage> {
                       : const Icon(Icons.chevron_right),
                   onTap: _checkingUpdate ? null : _checkUpdateManual,
                 ),
+                ListTile(
+                  leading: const Icon(Icons.admin_panel_settings, color: kNightBlue),
+                  title: const Text('Tableau de bord Admin'),
+                  subtitle: const Text('Uniquement Admin 1 et Admin 2'),
+                  trailing: const Icon(Icons.lock_outline),
+                  onTap: _openAdminGate,
+                ),
               ],
             ),
           ),
           const SizedBox(height: 8),
           ListTile(
             leading: const Icon(Icons.campaign_outlined, color: kGreen),
-            title: const Text('Rejoindre la chaîne'),
+            title: const Text('Rejoindre la chaine'),
             onTap: openChannel,
           ),
           ListTile(
@@ -167,10 +221,10 @@ class _AccountPageState extends State<AccountPage> {
           ListTile(
             leading: const Icon(Icons.people_outline, color: kGreen),
             title: const Text('Parrainer un ami'),
-            subtitle: const Text('Ramène 5 amis payants → 1 Go offert (1 fois / appareil)'),
+            subtitle: const Text('Ramene 5 amis payants → 1 Go offert (1 fois / appareil)'),
             onTap: () {
               Share.share(
-                'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h pour tester. Mon code : ${widget.token}. Mets mon code quand tu t’inscris. Chaîne NKC VPN : $kChannel',
+                'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h pour tester. Mon code : ${widget.token}. Mets mon code quand tu t\'inscris. Chaine NKC VPN : $kChannel',
               );
             },
           ),
@@ -178,7 +232,7 @@ class _AccountPageState extends State<AccountPage> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
-              'Historique des recharges et statut parrainage seront synchronisés avec le serveur (à configurer).',
+              'Historique des recharges et statut parrainage seront synchronises avec le serveur (a configurer).',
               style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
             ),
           ),
