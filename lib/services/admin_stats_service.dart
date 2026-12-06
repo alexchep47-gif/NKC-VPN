@@ -34,6 +34,10 @@ class AdminStats {
 }
 
 class AdminStatsService {
+  /// Codes secrets des 2 administrateurs uniquement.
+  static const String adminCode1 = 'CROISSANT';
+  static const String adminCode2 = 'DECROISSANT';
+
   /// Genere un jeu de stats realiste (sinusoidales jour/semaine) pour la demo.
   /// Remplacer par un appel API serveur des que disponible.
   AdminStats snapshot() {
@@ -86,19 +90,14 @@ class AdminStatsService {
     );
   }
 
-  /// PIN / code admin : les 6 derniers chiffres des numeros admin, ou code fixe.
+  /// Codes admin uniquement : CROISSANT et DECROISSANT (accents ignores).
   static bool isAdminCode(String input) {
-    final cleaned = input.replaceAll(RegExp(r'\D'), '');
-    const admin1 = '698877771';
-    const admin2 = '679682272';
-    const pin = 'NKCADMIN';
-    final upper = input.trim().toUpperCase().replaceAll(' ', '');
-    if (upper == pin || upper == 'NKC-ADMIN') return true;
-    if (cleaned.length >= 6) {
-      final tail = cleaned.length >= 9 ? cleaned.substring(cleaned.length - 9) : cleaned;
-      if (tail == admin1 || tail == admin2) return true;
-      if (cleaned.endsWith('877771') || cleaned.endsWith('682272')) return true;
-    }
-    return false;
+    final normalized = input
+        .trim()
+        .toUpperCase()
+        .replaceAll(' ', '')
+        .replaceAll('É', 'E')
+        .replaceAll('é', 'E');
+    return normalized == adminCode1 || normalized == adminCode2;
   }
 }
