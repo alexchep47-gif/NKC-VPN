@@ -1,57 +1,36 @@
-import 'generated_config.dart';
-
-const requiredConfigKeys = <String>[
-  'NKC_SERVER_HOST',
-  'NKC_SERVER_PORT',
-  'NKC_PROTOCOL',
-  'NKC_API_BASE_URL',
-  'NKC_API_KEY',
-  'NKC_WHATSAPP_NUMBER',
-  'NKC_WHATSAPP_LINK',
-  'NKC_PLAN_1_NAME',
-  'NKC_PLAN_1_GB',
-  'NKC_PLAN_1_DAYS',
-  'NKC_PLAN_1_PRICE_FCFA',
-  'NKC_PLAN_2_NAME',
-  'NKC_PLAN_2_GB',
-  'NKC_PLAN_2_DAYS',
-  'NKC_PLAN_2_PRICE_FCFA',
-  'NKC_PLAN_3_NAME',
-  'NKC_PLAN_3_GB',
-  'NKC_PLAN_3_DAYS',
-  'NKC_PLAN_3_PRICE_FCFA',
-  'NKC_SUPPORT_EMAIL',
-  'NKC_PRIVACY_URL',
-  'NKC_TERMS_URL',
-];
-
 class AppConfig {
-  const AppConfig(this.values);
+  const AppConfig({
+    this.serverHost = '[À REMPLIR]',
+    this.serverPort = '[À REMPLIR]',
+    this.protocol = '[À REMPLIR]',
+    this.apiBaseUrl = '[À REMPLIR]',
+    this.apiKey = '[À REMPLIR]',
+  });
 
-  const AppConfig.generated() : values = generatedConfigValues;
+  final String serverHost;
+  final String serverPort;
+  final String protocol;
+  final String apiBaseUrl;
+  final String apiKey;
 
-  final Map<String, String> values;
+  bool get canConnect =>
+      !_isMissing(serverHost) &&
+      !_isMissing(serverPort) &&
+      !_isMissing(protocol) &&
+      !_isMissing(apiBaseUrl);
 
-  String value(String key) => values[key] ?? '';
-
-  List<String> get missingKeys => requiredConfigKeys
-      .where((key) => _isMissing(values[key]))
-      .toList(growable: false);
+  List<String> get missingKeys {
+    final list = <String>[];
+    if (_isMissing(serverHost)) list.add('NKC_SERVER_HOST');
+    if (_isMissing(serverPort)) list.add('NKC_SERVER_PORT');
+    if (_isMissing(protocol)) list.add('NKC_PROTOCOL');
+    if (_isMissing(apiBaseUrl)) list.add('NKC_API_BASE_URL');
+    if (_isMissing(apiKey)) list.add('NKC_API_KEY');
+    return list;
+  }
 
   bool get isComplete => missingKeys.isEmpty;
 
-  bool get canConnect =>
-      !_isMissing(value('NKC_SERVER_HOST')) &&
-      !_isMissing(value('NKC_SERVER_PORT')) &&
-      !_isMissing(value('NKC_PROTOCOL')) &&
-      !_isMissing(value('NKC_API_BASE_URL')) &&
-      !_isMissing(value('NKC_API_KEY'));
-}
-
-bool _isMissing(String? value) {
-  if (value == null || value.trim().isEmpty) {
-    return true;
-  }
-
-  return value.contains('[À REMPLIR');
+  static bool _isMissing(String value) =>
+      value.trim().isEmpty || value.contains('[À REMPLIR');
 }
