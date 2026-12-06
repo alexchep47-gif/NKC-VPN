@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
+import '../services/notification_service.dart';
 import '../services/update_service.dart';
 import 'home_tab.dart';
 import 'forfaits_tab.dart';
@@ -31,13 +32,22 @@ class _MainShellState extends State<MainShell> {
   Future<void> _checkUpdates() async {
     final info = await UpdateService().check();
     if (!mounted || info == null || !info.isNewer) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final lastNotified = prefs.getString('nkc_update_notified');
+    if (lastNotified != info.latestVersion) {
+      await NkcNotifications.instance.showUpdateAvailable(info.latestVersion);
+      await prefs.setString('nkc_update_notified', info.latestVersion);
+    }
+
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Mise à jour disponible'),
+        title: const Text('Mise a jour disponible'),
         content: Text(
           'Version ${info.latestVersion} disponible (actuelle : ${info.currentVersion}).\n\n'
-          'Télécharge la nouvelle APK pour profiter des correctifs et nouveautés.',
+          'Telecharge la nouvelle APK pour profiter des correctifs et nouveautes.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Plus tard')),
@@ -46,7 +56,7 @@ class _MainShellState extends State<MainShell> {
               Navigator.pop(ctx);
               UpdateService().openUpdate(info);
             },
-            child: const Text('Mettre à jour'),
+            child: const Text('Mettre a jour'),
           ),
         ],
       ),
