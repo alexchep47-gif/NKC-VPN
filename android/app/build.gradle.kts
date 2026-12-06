@@ -27,12 +27,10 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             // Replace with a release keystore before Play Store publication.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            // Minify temporarily off until Play Core / R8 keep rules are fully stable.
+            // Size stays well under 70 Mo for this app without minify.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
