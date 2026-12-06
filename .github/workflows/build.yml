@@ -40,52 +40,50 @@ jobs:
         run: flutter test
 
       - name: Build release APK (universal, Android 9+)
-        run: flutter build apk --release --build-name=2.1.3 --build-number=24
+        run: flutter build apk --release --build-name=2.2.0 --build-number=25
 
       - name: Verify and prepare APK
         run: |
           SRC="build/app/outputs/flutter-apk/app-release.apk"
           test -f "$SRC" || { echo "APK missing"; exit 1; }
           file "$SRC"
-          # Must look like a ZIP/APK
-          file "$SRC" | grep -qiE 'zip|archive|Android' || echo "Warning: unexpected file type"
           unzip -t "$SRC"
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.1.3.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.1.3.apk)
+          cp "$SRC" dist/NKC-VPN-v2.2.0.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.2.0.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
-          # aapt dump if available
-          if command -v aapt >/dev/null 2>&1; then
-            aapt dump badging dist/NKC-VPN-v2.1.3.apk | head -n 5
-          fi
           echo "APK OK for sideload"
 
       - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.1.3
-          path: dist/NKC-VPN-v2.1.3.apk
+          name: NKC-VPN-v2.2.0
+          path: dist/NKC-VPN-v2.2.0.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Create GitHub Release with direct APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.3
-          name: NKC VPN v2.1.3
+          tag_name: v2.2.0
+          name: NKC VPN v2.2.0
           body: |
-            APK universel Android 9+ (API 28).
+            NKC VPN 2.2.0 — Android 9+
+
+            Nouveautés :
+            - Mode sombre
+            - Mises à jour style OTA (GitHub Releases)
+            - Notifications : démarrage VPN, 50 % quota, forfait expiré
+            - Photo de profil
 
             **Installation**
-            1. Télécharge `NKC-VPN-v2.1.3.apk` ci-dessous (fichier direct, pas un ZIP Actions).
-            2. Sur le téléphone : autorise l’installation depuis des sources inconnues.
-            3. Ouvre le fichier `.apk` et installe.
-
-            Si tu télécharges depuis Actions Artifacts, extrais d’abord le ZIP puis installe le `.apk` à l’intérieur.
-          files: dist/NKC-VPN-v2.1.3.apk
+            1. Télécharge `NKC-VPN-v2.2.0.apk` ci-dessous.
+            2. Autorise les sources inconnues.
+            3. Installe le `.apk`.
+          files: dist/NKC-VPN-v2.2.0.apk
           draft: false
           prerelease: false
           make_latest: true

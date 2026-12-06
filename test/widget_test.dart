@@ -12,7 +12,6 @@ void main() {
   testWidgets('NKC VPN app starts and shows Accueil',
       (WidgetTester tester) async {
     await tester.pumpWidget(const NkcVpnApp());
-    // Allow async token load to complete without pumpAndSettle (which can hang).
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
