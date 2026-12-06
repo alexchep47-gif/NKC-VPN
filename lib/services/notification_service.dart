@@ -1,6 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-/// Notifications locales NKC VPN (démarrage, quota 50 %, forfait expiré).
+/// Notifications locales NKC VPN.
 class NkcNotifications {
   NkcNotifications._();
   static final NkcNotifications instance = NkcNotifications._();
@@ -12,95 +12,76 @@ class NkcNotifications {
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'nkc_vpn_status',
     'NKC VPN',
-    description: 'Statut connexion, quota et forfait',
+    description: 'Statut connexion, quota, forfait et mises a jour',
     importance: Importance.high,
   );
 
   Future<void> init() async {
     if (_ready) return;
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const initSettings = InitializationSettings(android: androidInit);
-    await _plugin.initialize(initSettings);
-    final android = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    await android?.createNotificationChannel(_channel);
-    await android?.requestNotificationsPermission();
-    _ready = true;
+    try {
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const initSettings = InitializationSettings(android: androidInit);
+      await _plugin.initialize(initSettings);
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await android?.createNotificationChannel(_channel);
+      await android?.requestNotificationsPermission();
+      _ready = true;
+    } catch (_) {
+      // Tests / environnements sans plugin natif.
+      _ready = false;
+    }
   }
 
-  Future<void> showVpnStarted() async {
+  Future<void> _show(int id, String title, String body) async {
     await init();
-    await _plugin.show(
-      1,
-      'NKC VPN connecté',
-      'La connexion VPN est active. Profite de ton forfait en toute sécurité.',
-      const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'nkc_vpn_status',
-          'NKC VPN',
-          channelDescription: 'Statut connexion, quota et forfait',
-          importance: Importance.high,
-          priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        id,
+        title,
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'nkc_vpn_status',
+            'NKC VPN',
+            channelDescription: 'Statut connexion, quota, forfait et mises a jour',
+            importance: Importance.high,
+            priority: Priority.high,
+            icon: '@mipmap/ic_launcher',
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {}
   }
 
-  Future<void> showVpnStopped() async {
-    await init();
-    await _plugin.show(
-      2,
-      'NKC VPN déconnecté',
-      'La connexion VPN a été arrêtée.',
-      const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'nkc_vpn_status',
-          'NKC VPN',
-          channelDescription: 'Statut connexion, quota et forfait',
-          importance: Importance.defaultImportance,
-          priority: Priority.defaultPriority,
-          icon: '@mipmap/ic_launcher',
-        ),
-      ),
-    );
-  }
+  Future<void> showVpnStarted() => _show(
+        1,
+        'NKC VPN connecte',
+        'La connexion VPN est active. Profite de ton forfait en toute securite.',
+      );
 
-  Future<void> showQuotaHalf() async {
-    await init();
-    await _plugin.show(
-      3,
-      'Quota à 50 %',
-      'Tu as utilisé la moitié de ton forfait. Pense à recharger bientôt.',
-      const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'nkc_vpn_status',
-          'NKC VPN',
-          channelDescription: 'Statut connexion, quota et forfait',
-          importance: Importance.high,
-          priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
-        ),
-      ),
-    );
-  }
+  Future<void> showVpnStopped() => _show(
+        2,
+        'NKC VPN deconnecte',
+        'La connexion VPN a ete arretee.',
+      );
 
-  Future<void> showPlanExpired() async {
-    await init();
-    await _plugin.show(
-      4,
-      'Forfait expiré',
-      'Ton forfait NKC VPN a expiré. Recharge pour continuer à naviguer.',
-      const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'nkc_vpn_status',
-          'NKC VPN',
-          channelDescription: 'Statut connexion, quota et forfait',
-          importance: Importance.high,
-          priority: Priority.high,
-          icon: '@mipmap/ic_launcher',
-        ),
-      ),
-    );
-  }
+  Future<void> showQuotaHalf() => _show(
+        3,
+        'Quota a 50 %',
+        'Tu as utilise la moitie de ton forfait. Pense a recharger bientot.',
+      );
+
+  Future<void> showPlanExpired() => _show(
+        4,
+        'Forfait expire',
+        'Ton forfait NKC VPN a expire. Recharge pour continuer a naviguer.',
+      );
+
+  Future<void> showUpdateAvailable(String version) => _show(
+        5,
+        'Mise a jour disponible',
+        'NKC VPN $version est pret. Ouvre Compte > Verifier les mises a jour.',
+      );
 }
