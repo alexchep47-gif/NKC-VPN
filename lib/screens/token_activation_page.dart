@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Ancienne page conservée pour compatibilité des tests.
 /// Le parcours d’achat V2.1 est intégré dans ForfaitsTab.
