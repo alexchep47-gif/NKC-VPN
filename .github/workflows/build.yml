@@ -40,12 +40,29 @@ jobs:
         run: flutter test
 
       - name: Build release APK
-        run: flutter build apk --release --build-name=1.0.0 --build-number=1
+        run: flutter build apk --release --build-name=2.1.0 --build-number=21
+
+      - name: Check APK size under 70 Mo
+        run: |
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "APK not found at $APK_PATH"
+            exit 1
+          fi
+          SIZE_BYTES=$(stat -c%s "$APK_PATH")
+          SIZE_MB=$(echo "scale=2; $SIZE_BYTES / 1024 / 1024" | bc)
+          echo "APK size: ${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
+          MAX_BYTES=$((70 * 1024 * 1024))
+          if [ "$SIZE_BYTES" -gt "$MAX_BYTES" ]; then
+            echo "ERROR: APK exceeds 70 Mo limit. Build FAILED."
+            exit 1
+          fi
+          echo "Size OK (< 70 Mo)"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v1.0.0.apk
+          name: NKC-VPN-v2.1.0.apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
