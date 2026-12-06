@@ -12,9 +12,11 @@ void main() {
   testWidgets('NKC VPN app starts and shows Accueil',
       (WidgetTester tester) async {
     await tester.pumpWidget(const NkcVpnApp());
+    // Token load + frames without hang
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 50));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('NKC VPN'), findsWidgets);
     expect(find.text('Accueil'), findsOneWidget);
