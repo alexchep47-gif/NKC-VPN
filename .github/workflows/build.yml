@@ -50,8 +50,8 @@ jobs:
             exit 1
           fi
           SIZE_BYTES=$(stat -c%s "$APK_PATH")
-          SIZE_MB=$(echo "scale=2; $SIZE_BYTES / 1024 / 1024" | bc)
-          echo "APK size: ${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
+          SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
+          echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           MAX_BYTES=$((70 * 1024 * 1024))
           if [ "$SIZE_BYTES" -gt "$MAX_BYTES" ]; then
             echo "ERROR: APK exceeds 70 Mo limit. Build FAILED."
