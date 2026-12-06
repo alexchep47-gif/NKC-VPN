@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android:
@@ -39,39 +39,55 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Build release APK (universal, R8 on)
-        run: flutter build apk --release --build-name=2.1.2 --build-number=23
+      - name: Build release APK (universal, Android 9+)
+        run: flutter build apk --release --build-name=2.1.3 --build-number=24
 
-      - name: Prepare installable APK
+      - name: Verify and prepare APK
         run: |
           SRC="build/app/outputs/flutter-apk/app-release.apk"
-          if [ ! -f "$SRC" ]; then
-            echo "APK not found at $SRC"
-            exit 1
-          fi
+          test -f "$SRC" || { echo "APK missing"; exit 1; }
           file "$SRC"
-          unzip -l "$SRC" | head -n 20
+          # Must look like a ZIP/APK
+          file "$SRC" | grep -qiE 'zip|archive|Android' || echo "Warning: unexpected file type"
+          unzip -t "$SRC"
+          unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.1.2.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.1.2.apk)
+          cp "$SRC" dist/NKC-VPN-v2.1.3.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.1.3.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
-          MAX_BYTES=$((70 * 1024 * 1024))
-          if [ "$SIZE_BYTES" -gt "$MAX_BYTES" ]; then
-            echo "ERROR: APK exceeds 70 Mo limit. Build FAILED."
-            exit 1
+          test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
+          # aapt dump if available
+          if command -v aapt >/dev/null 2>&1; then
+            aapt dump badging dist/NKC-VPN-v2.1.3.apk | head -n 5
           fi
-          echo "Size OK (< 70 Mo)"
-          unzip -l dist/NKC-VPN-v2.1.2.apk | grep -q "AndroidManifest.xml" || {
-            echo "ERROR: APK missing AndroidManifest.xml"
-            exit 1
-          }
-          echo "APK structure OK — R8 minify enabled"
+          echo "APK OK for sideload"
 
-      - name: Upload APK artifact
+      - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.1.2
-          path: dist/NKC-VPN-v2.1.2.apk
+          name: NKC-VPN-v2.1.3
+          path: dist/NKC-VPN-v2.1.3.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Create GitHub Release with direct APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.1.3
+          name: NKC VPN v2.1.3
+          body: |
+            APK universel Android 9+ (API 28).
+
+            **Installation**
+            1. Télécharge `NKC-VPN-v2.1.3.apk` ci-dessous (fichier direct, pas un ZIP Actions).
+            2. Sur le téléphone : autorise l’installation depuis des sources inconnues.
+            3. Ouvre le fichier `.apk` et installe.
+
+            Si tu télécharges depuis Actions Artifacts, extrais d’abord le ZIP puis installe le `.apk` à l’intérieur.
+          files: dist/NKC-VPN-v2.1.3.apk
+          draft: false
+          prerelease: false
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
