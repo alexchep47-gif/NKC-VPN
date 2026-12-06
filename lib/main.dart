@@ -1,1 +1,127 @@
-PLACEHOLDER
+import 'package:material_ui/material_ui.dart';
+
+import 'constants.dart';
+import 'services/notification_service.dart';
+import 'theme/theme_controller.dart';
+import 'ui/main_shell.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await ThemeController.instance.load();
+  await NkcNotifications.instance.init();
+  runApp(const NkcVpnApp());
+}
+
+ThemeData _buildLightTheme() {
+  return ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.light,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: kGreen,
+      primary: kGreen,
+      secondary: kNightBlue,
+      brightness: Brightness.light,
+    ),
+    scaffoldBackgroundColor: kBg,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: kBg,
+      foregroundColor: kNightBlue,
+      elevation: 0,
+      centerTitle: false,
+    ),
+    cardTheme: CardThemeData(
+      color: kCard,
+      elevation: 2,
+      shadowColor: Colors.black12,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: kGreen,
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: kCard,
+      indicatorColor: kGreen.withValues(alpha: 0.15),
+    ),
+  );
+}
+
+ThemeData _buildDarkTheme() {
+  return ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: kGreen,
+      primary: kGreen,
+      secondary: const Color(0xFF93C5FD),
+      brightness: Brightness.dark,
+      surface: kCardDark,
+    ),
+    scaffoldBackgroundColor: kBgDark,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: kBgDark,
+      foregroundColor: Colors.white,
+      elevation: 0,
+      centerTitle: false,
+    ),
+    cardTheme: CardThemeData(
+      color: kCardDark,
+      elevation: 2,
+      shadowColor: Colors.black45,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: kGreen,
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: kCardDark,
+      indicatorColor: kGreen.withValues(alpha: 0.25),
+    ),
+  );
+}
+
+class NkcVpnApp extends StatefulWidget {
+  const NkcVpnApp({super.key});
+
+  @override
+  State<NkcVpnApp> createState() => _NkcVpnAppState();
+}
+
+class _NkcVpnAppState extends State<NkcVpnApp> {
+  @override
+  void initState() {
+    super.initState();
+    ThemeController.instance.addListener(_onTheme);
+  }
+
+  @override
+  void dispose() {
+    ThemeController.instance.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'NKC VPN',
+      debugShowCheckedModeBanner: false,
+      theme: _buildLightTheme(),
+      darkTheme: _buildDarkTheme(),
+      themeMode: ThemeController.instance.mode,
+      home: const MainShell(),
+    );
+  }
+}
