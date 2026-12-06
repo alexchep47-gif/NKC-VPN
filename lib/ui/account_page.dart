@@ -65,16 +65,17 @@ class _AccountPageState extends State<AccountPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Reserve aux 2 administrateurs NKC. Entre le code admin ou ton numero WhatsApp admin.',
+              'Reserve aux 2 administrateurs NKC. Entre ton code secret.',
             ),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
               decoration: const InputDecoration(
-                labelText: 'Code ou numero admin',
+                labelText: 'Code admin',
                 border: OutlineInputBorder(),
               ),
               obscureText: true,
+              textCapitalization: TextCapitalization.characters,
             ),
           ],
         ),
