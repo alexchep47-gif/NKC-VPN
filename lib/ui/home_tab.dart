@@ -136,7 +136,6 @@ class _HomeTabState extends State<HomeTab> {
             icon: CircleAvatar(
               radius: 16,
               backgroundColor: kGreen.withValues(alpha: 0.2),
-              backgroundImage: const NetworkImage(kProfilePhotoUrl),
               child: const Icon(Icons.person, size: 18, color: kGreen),
             ),
             onPressed: () => Navigator.of(context).push(
