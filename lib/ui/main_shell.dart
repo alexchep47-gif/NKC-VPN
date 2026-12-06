@@ -1,0 +1,112 @@
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../constants.dart';
+import '../services/update_service.dart';
+import 'home_tab.dart';
+import 'forfaits_tab.dart';
+import 'partage_tab.dart';
+
+class MainShell extends StatefulWidget {
+  const MainShell({super.key});
+
+  @override
+  State<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<MainShell> {
+  int _index = 0;
+  String? _token;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadToken();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdates());
+  }
+
+  Future<void> _checkUpdates() async {
+    final info = await UpdateService().check();
+    if (!mounted || info == null || !info.isNewer) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Mise à jour disponible'),
+        content: Text(
+          'Version ${info.latestVersion} disponible (actuelle : ${info.currentVersion}).\n\n'
+          'Télécharge la nouvelle APK pour profiter des correctifs et nouveautés.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Plus tard')),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              UpdateService().openUpdate(info);
+            },
+            child: const Text('Mettre à jour'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _loadToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    var token = prefs.getString('nkc_token');
+    if (token == null || token.isEmpty) {
+      final rnd = Random.secure();
+      final code = List.generate(6, (_) => rnd.nextInt(10)).join();
+      token = 'NKC-$code';
+      await prefs.setString('nkc_token', token);
+    }
+    if (mounted) {
+      setState(() {
+        _token = token;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(color: kGreen)),
+      );
+    }
+
+    final pages = [
+      HomeTab(token: _token!),
+      ForfaitsTab(token: _token!),
+      PartageTab(token: _token!),
+    ];
+
+    return Scaffold(
+      body: pages[_index],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home, color: kGreen),
+            label: 'Accueil',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.local_offer_outlined),
+            selectedIcon: Icon(Icons.local_offer, color: kGreen),
+            label: 'Forfaits',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.share_outlined),
+            selectedIcon: Icon(Icons.share, color: kGreen),
+            label: 'Partage',
+          ),
+        ],
+      ),
+    );
+  }
+}
