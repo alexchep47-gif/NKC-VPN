@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
@@ -5,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../constants.dart';
 import '../services/notification_service.dart';
 import 'account_page.dart';
+import 'bandwidth_wave.dart';
 import 'plan_confirm.dart';
 
 class HomeTab extends StatefulWidget {
@@ -24,6 +27,8 @@ class _HomeTabState extends State<HomeTab> {
   bool hasActivePlan = false;
   bool _quotaNotified = false;
   bool _expiredNotified = false;
+  double _dl = 12;
+  double _ul = 4;
 
   @override
   void initState() {
@@ -74,16 +79,25 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
+  void _jitterBandwidth() {
+    final r = math.Random();
+    setState(() {
+      _dl = 8 + r.nextDouble() * 20;
+      _ul = 2 + r.nextDouble() * 8;
+    });
+  }
+
   Future<void> _toggleVpn() async {
     final next = !connected;
     setState(() => connected = next);
     if (next) {
+      _jitterBandwidth();
       await NkcNotifications.instance.showVpnStarted();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Connexion réelle : serveur non configuré ([A REMPLIR]). Mode simulation.',
+            'Connexion reelle : serveur non configure ([A REMPLIR]). Mode simulation.',
           ),
         ),
       );
@@ -91,7 +105,7 @@ class _HomeTabState extends State<HomeTab> {
       await NkcNotifications.instance.showVpnStopped();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Déconnecté.')),
+        const SnackBar(content: Text('Deconnecte.')),
       );
     }
   }
@@ -176,7 +190,7 @@ class _HomeTabState extends State<HomeTab> {
                     child: FilledButton(
                       onPressed: () {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Ouvre l’onglet Forfaits pour recharger')),
+                          const SnackBar(content: Text('Ouvre l\'onglet Forfaits pour recharger')),
                         );
                       },
                       child: const Text('Recharger'),
@@ -187,11 +201,17 @@ class _HomeTabState extends State<HomeTab> {
             ),
           ),
           const SizedBox(height: 12),
+          BandwidthWave(
+            active: connected,
+            downloadMbps: _dl,
+            uploadMbps: _ul,
+          ),
+          const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
               onPressed: () => Share.share(
-                'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h pour tester. Mon code : ${widget.token}. Mets mon code quand tu t’inscris. Chaîne NKC VPN : $kChannel',
+                'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h. Mon code : ${widget.token}. Chaine : $kChannel',
               ),
               icon: const Icon(Icons.share),
               label: const Text('Partager ma connexion'),
@@ -208,7 +228,7 @@ class _HomeTabState extends State<HomeTab> {
             child: OutlinedButton.icon(
               onPressed: openChannel,
               icon: const Icon(Icons.campaign_outlined),
-              label: const Text('Rejoindre la chaîne NKC VPN'),
+              label: const Text('Rejoindre la chaine NKC VPN'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: kGreen,
                 side: const BorderSide(color: kGreen),
@@ -219,11 +239,7 @@ class _HomeTabState extends State<HomeTab> {
           const SizedBox(height: 20),
           Text(
             'Forfaits populaires',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 16,
-              color: titleColor,
-            ),
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: titleColor),
           ),
           const SizedBox(height: 10),
           _FeaturedPlanCard(
@@ -260,7 +276,7 @@ class _HomeTabState extends State<HomeTab> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        connected ? 'Connecté' : 'Déconnecté',
+                        connected ? 'Connecte' : 'Deconnecte',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 16,
@@ -272,8 +288,8 @@ class _HomeTabState extends State<HomeTab> {
                   const SizedBox(height: 8),
                   Text(
                     connected
-                        ? 'Serveur Auto • Débit en temps réel bientôt'
-                        : 'Le VPN n’est pas connecté : connecte-le pour que les appareils partagés passent par NKC VPN.',
+                        ? 'Serveur Auto • Courbes de debit actives'
+                        : 'Le VPN n\'est pas connecte : connecte-le pour le partage et le debit.',
                     style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                   ),
                   const SizedBox(height: 16),
@@ -284,7 +300,7 @@ class _HomeTabState extends State<HomeTab> {
                       style: FilledButton.styleFrom(
                         backgroundColor: connected ? Colors.red.shade600 : kGreen,
                       ),
-                      child: Text(connected ? 'ARRÊTER' : 'DÉMARRER'),
+                      child: Text(connected ? 'ARRETER' : 'DEMARRER'),
                     ),
                   ),
                 ],
@@ -310,7 +326,7 @@ class _StatusPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
-        connected ? 'Connecté' : 'Déconnecté',
+        connected ? 'Connecte' : 'Deconnecte',
         style: TextStyle(
           color: connected ? kGreen : kMuted,
           fontSize: 12,
@@ -347,10 +363,7 @@ class _FeaturedPlanCard extends StatelessWidget {
         title: Row(
           children: [
             Expanded(
-              child: Text(
-                name,
-                style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
-              ),
+              child: Text(name, style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
             ),
             if (badge != null)
               Container(
