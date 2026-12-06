@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:uuid/uuid.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +42,7 @@ class NkcVpnApp extends StatelessWidget {
           elevation: 0,
           centerTitle: false,
         ),
-        cardTheme: CardTheme(
+        cardTheme: CardThemeData(
           color: kCard,
           elevation: 2,
           shadowColor: Colors.black12,
@@ -252,8 +251,6 @@ class _HomeTabState extends State<HomeTab> {
                     width: double.infinity,
                     child: FilledButton(
                       onPressed: () {
-                        // Switch to Forfaits tab via parent would be better;
-                        // for now open Forfaits as full page or just message.
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('Ouvre l’onglet Forfaits pour recharger')),
                         );
