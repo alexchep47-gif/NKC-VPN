@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -24,13 +23,16 @@ android {
 
     buildTypes {
         release {
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            // Replace with a release keystore before Play Store publication.
+            // Debug keystore for sideload testing. Replace before Play Store.
             signingConfig = signingConfigs.getByName("debug")
-            // Minify temporarily off until Play Core / R8 keep rules are fully stable.
-            // Size stays well under 70 Mo for this app without minify.
             isMinifyEnabled = false
             isShrinkResources = false
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 }
