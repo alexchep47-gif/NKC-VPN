@@ -21,3 +21,8 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# Play Core (Flutter deferred components / Play Store split) — optional, not used
+-dontwarn com.google.android.play.core.splitcompat.SplitCompatApplication
+-dontwarn com.google.android.play.core.splitinstall.**
+-dontwarn com.google.android.play.core.tasks.**
