@@ -1,68 +1,16 @@
-import '../config/app_config.dart';
+enum VpnState { disconnected, connecting, connected, error }
 
-enum VpnConnectionState {
-  disconnected,
-  connecting,
-  connected,
-  disconnecting,
-  blocked,
-  error,
-}
+/// Abstraction VPN. Implémentation réelle bloquée tant que
+/// protocole + hôte + port ne sont pas fournis ([À REMPLIR]).
+class VpnService {
+  VpnState state = VpnState.disconnected;
 
-class VpnConnectionResult {
-  const VpnConnectionResult({required this.state, required this.message});
-
-  final VpnConnectionState state;
-  final String message;
-
-  bool get isConnected => state == VpnConnectionState.connected;
-  bool get isBlocked => state == VpnConnectionState.blocked;
-}
-
-abstract interface class VpnService {
-  VpnConnectionState get state;
-
-  Future<VpnConnectionResult> connect();
-
-  Future<VpnConnectionResult> disconnect();
-}
-
-class UnconfiguredVpnService implements VpnService {
-  UnconfiguredVpnService({required this.message});
-
-  final String message;
-  VpnConnectionState _state = VpnConnectionState.blocked;
-
-  @override
-  VpnConnectionState get state => _state;
-
-  @override
-  Future<VpnConnectionResult> connect() async {
-    _state = VpnConnectionState.blocked;
-    return VpnConnectionResult(state: _state, message: message);
+  Future<void> connect() async {
+    // Pas de connexion réelle tant que le serveur n'est pas configuré.
+    state = VpnState.error;
   }
 
-  @override
-  Future<VpnConnectionResult> disconnect() async {
-    _state = VpnConnectionState.disconnected;
-    return const VpnConnectionResult(
-      state: VpnConnectionState.disconnected,
-      message: 'Connexion déjà arrêtée.',
-    );
+  Future<void> disconnect() async {
+    state = VpnState.disconnected;
   }
-}
-
-VpnService vpnServiceFromConfig(AppConfig config) {
-  if (!config.canConnect) {
-    return UnconfiguredVpnService(
-      message: 'Connexion bloquée : serveur non configuré. Remplis ton .env',
-    );
-  }
-
-  final protocol = config.value('NKC_PROTOCOL').trim().toLowerCase();
-  return UnconfiguredVpnService(
-    message:
-        'Connexion bloquée : protocole VPN non configuré ou non pris en charge '
-        'pour la v1 ($protocol).',
-  );
 }
