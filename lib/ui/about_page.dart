@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
 import '../services/update_service.dart';
+import 'legal_pages.dart';
 import 'support_page.dart';
 
 class AboutPage extends StatefulWidget {
@@ -28,7 +29,7 @@ class _AboutPageState extends State<AboutPage> {
       final info = await PackageInfo.fromPlatform();
       if (mounted) setState(() => _version = info.version);
     } catch (_) {
-      if (mounted) setState(() => _version = '2.5.1');
+      if (mounted) setState(() => _version = '2.5.5');
     }
   }
 
@@ -39,40 +40,52 @@ class _AboutPageState extends State<AboutPage> {
     setState(() => _checking = false);
     if (info == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Impossible de vérifier les mises à jour.')),
+        SnackBar(
+          content: Text(
+            S.isEn
+                ? 'Could not check for updates.'
+                : 'Impossible de vérifier les mises à jour.',
+          ),
+        ),
       );
       return;
     }
     if (!info.isNewer) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tu es à jour (v${info.currentVersion}).')),
+        SnackBar(
+          content: Text(
+            S.isEn
+                ? 'You are up to date (v${info.currentVersion}).'
+                : 'Tu es à jour (v${info.currentVersion}).',
+          ),
+        ),
       );
       return;
     }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Mise à jour disponible'),
-        content: Text('Version ${info.latestVersion} disponible.'),
+        title: Text(S.isEn ? 'Update available' : 'Mise à jour disponible'),
+        content: Text(
+          S.isEn
+              ? 'Version ${info.latestVersion} is available.'
+              : 'Version ${info.latestVersion} disponible.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Plus tard')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.isEn ? 'Later' : 'Plus tard'),
+          ),
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
               UpdateService().openUpdate(info);
             },
-            child: const Text('Télécharger'),
+            child: Text(S.isEn ? 'Download' : 'Télécharger'),
           ),
         ],
       ),
     );
-  }
-
-  Future<void> _openUrl(String url) async {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
   }
 
   @override
@@ -83,7 +96,10 @@ class _AboutPageState extends State<AboutPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('À propos', style: TextStyle(fontWeight: FontWeight.w800, color: titleColor)),
+        title: Text(
+          S.isEn ? 'About' : 'À propos',
+          style: TextStyle(fontWeight: FontWeight.w800, color: titleColor),
+        ),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -104,11 +120,15 @@ class _AboutPageState extends State<AboutPage> {
           Text(
             'NKC VPN',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: titleColor),
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              color: titleColor,
+            ),
           ),
           const SizedBox(height: 6),
           Text(
-            'Un VPN rapide, stable et simple.',
+            S.slogan,
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 15, color: muted),
           ),
@@ -124,14 +144,14 @@ class _AboutPageState extends State<AboutPage> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.groups_outlined, color: kGreen),
-                  title: const Text('Développé par'),
+                  title: Text(S.developedBy),
                   subtitle: const Text('NKC Team'),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.support_agent, color: kGreen),
-                  title: const Text('Nous contacter'),
-                  subtitle: const Text('Support'),
+                  title: Text(S.contactUs),
+                  subtitle: Text(S.support),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const SupportPage()),
@@ -140,22 +160,25 @@ class _AboutPageState extends State<AboutPage> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.description_outlined, color: kGreen),
-                  title: const Text("Conditions d'utilisation"),
-                  trailing: const Icon(Icons.open_in_new, size: 18),
-                  onTap: () => _openUrl('https://github.com/alexchep47-gif/NKC-VPN'),
+                  title: Text(S.terms),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const TermsPage()),
+                  ),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.privacy_tip_outlined, color: kGreen),
-                  title: const Text('Politique de confidentialité'),
-                  trailing: const Icon(Icons.open_in_new, size: 18),
-                  onTap: () => _openUrl('https://github.com/alexchep47-gif/NKC-VPN'),
+                  title: Text(S.privacy),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const PrivacyPage()),
+                  ),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.system_update, color: kGreen),
-                  title: const Text('Vérifier les mises à jour'),
-                  subtitle: const Text('Tu es à jour'),
+                  title: Text(S.checkUpdates),
                   trailing: _checking
                       ? const SizedBox(
                           width: 20,
@@ -170,7 +193,9 @@ class _AboutPageState extends State<AboutPage> {
           ),
           const SizedBox(height: 24),
           Text(
-            '© 2026 NKC VPN — Tous droits réservés',
+            S.isEn
+                ? '© 2026 NKC VPN — All rights reserved'
+                : '© 2026 NKC VPN — Tous droits réservés',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: muted),
           ),
