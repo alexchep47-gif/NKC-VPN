@@ -10,9 +10,6 @@ const Color kBgDark = Color(0xFF0F172A);
 const Color kCardDark = Color(0xFF1E293B);
 const Color kMutedDark = Color(0xFF94A3B8);
 
-const String kProfilePhotoUrl =
-    'https://drive.google.com/uc?export=view&id=1v9Wt7gjOsfOYmX4FxORmSHq6VSAgNYVS';
-
 const String kAdmin1 = '237698877771';
 const String kAdmin2 = '237679682272';
 const String kChannel = 'https://whatsapp.com/channel/0029VbEAT2y2Jl88nIN97r3H';

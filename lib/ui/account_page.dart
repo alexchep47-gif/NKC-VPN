@@ -122,7 +122,6 @@ class _AccountPageState extends State<AccountPage> {
                   CircleAvatar(
                     radius: 48,
                     backgroundColor: kGreen.withValues(alpha: 0.15),
-                    backgroundImage: const NetworkImage(kProfilePhotoUrl),
                     child: const Icon(Icons.person, size: 48, color: kGreen),
                   ),
                   const SizedBox(height: 16),
