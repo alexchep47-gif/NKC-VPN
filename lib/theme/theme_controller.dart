@@ -7,7 +7,7 @@ class ThemeController extends ChangeNotifier {
   static final ThemeController instance = ThemeController._();
 
   static const _key = 'nkc_theme_mode';
-  ThemeMode _mode = ThemeMode.system;
+  ThemeMode _mode = ThemeMode.light;
 
   ThemeMode get mode => _mode;
 
@@ -22,7 +22,7 @@ class ThemeController extends ChangeNotifier {
         _mode = ThemeMode.dark;
         break;
       default:
-        _mode = ThemeMode.system;
+        _mode = ThemeMode.light;
     }
     notifyListeners();
   }

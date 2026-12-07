@@ -1,12 +1,27 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
 enum VpnState { disconnected, connecting, connected, error }
 
-/// Abstraction VPN. Implémentation réelle bloquée tant que
-/// protocole + hôte + port ne sont pas fournis ([À REMPLIR]).
+/// Abstraction VPN et demande d’autorisation native Android.
 class VpnService {
+  static const MethodChannel _channel = MethodChannel('nkc.vpn/permissions');
+
   VpnState state = VpnState.disconnected;
 
+  Future<bool> requestPermission() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('requestVpnPermission') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<void> connect() async {
-    // Pas de connexion réelle tant que le serveur n'est pas configuré.
     state = VpnState.error;
   }
 

@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
 import '../services/notification_service.dart';
+import '../services/vpn_service.dart';
 import 'account_page.dart';
 import 'bandwidth_wave.dart';
 import 'plan_confirm.dart';
@@ -27,6 +28,8 @@ class _HomeTabState extends State<HomeTab> {
   bool _expiredNotified = false;
   final double _dl = 12;
   final double _ul = 4;
+  final VpnService _vpnService = VpnService();
+  bool _vpnActionInProgress = false;
 
   @override
   void initState() {
@@ -78,6 +81,7 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _toggleVpn() async {
+    if (_vpnActionInProgress) return;
     if (connected) {
       setState(() => connected = false);
       await NkcNotifications.instance.showVpnStopped();
@@ -95,11 +99,22 @@ class _HomeTabState extends State<HomeTab> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Ton accès n’est pas encore disponible. Contacte NKC VPN.'),
-      ),
-    );
+    setState(() => _vpnActionInProgress = true);
+    try {
+      final permissionGranted = await _vpnService.requestPermission();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            permissionGranted
+                ? 'Autorisation VPN accordée. Ton accès attend encore l’activation du service.'
+                : 'Autorisation VPN refusée ou indisponible. Réessaie depuis Démarrer.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _vpnActionInProgress = false);
+    }
   }
 
   @override
@@ -111,6 +126,16 @@ class _HomeTabState extends State<HomeTab> {
       appBar: AppBar(
         title: Row(
           children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/branding/nkc-vpn-logo-original.png',
+                width: 36,
+                height: 36,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 8),
             Text(
               'NKC VPN',
               style: TextStyle(
@@ -287,11 +312,20 @@ class _HomeTabState extends State<HomeTab> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
-                      onPressed: _toggleVpn,
+                      onPressed: _vpnActionInProgress ? null : _toggleVpn,
                       style: FilledButton.styleFrom(
                         backgroundColor: connected ? Colors.red.shade600 : kGreen,
                       ),
-                      child: Text(connected ? 'ARRÊTER' : 'DÉMARRER'),
+                      child: _vpnActionInProgress
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(connected ? 'ARRÊTER' : 'DÉMARRER'),
                     ),
                   ),
                 ],
