@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
 import '../services/admin_stats_service.dart';
@@ -15,6 +18,7 @@ class AdminDashboardPage extends StatefulWidget {
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
   late AdminStats _stats;
   int _tab = 0; // 0 jour, 1 semaine
+  bool _exporting = false;
 
   @override
   void initState() {
@@ -26,6 +30,45 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     setState(() => _stats = AdminStatsService().snapshot());
   }
 
+  Future<void> _downloadReport() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final period = _tab == 0 ? 'Jour' : 'Semaine';
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .split('.')
+          .first;
+      final fileName = 'NKC-VPN-rapport-${period.toLowerCase()}-$stamp.csv';
+      final text = _stats.toReportText(period: period);
+
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsString(text, flush: true);
+
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'text/csv', name: fileName)],
+        subject: 'Rapport NKC VPN — $period',
+        text: 'Rapport administrateur NKC VPN ($period).',
+      );
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rapport prêt : $fileName')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible d’exporter le rapport. Réessaie.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -35,6 +78,17 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       appBar: AppBar(
         title: const Text('Admin NKC', style: TextStyle(fontWeight: FontWeight.w800)),
         actions: [
+          IconButton(
+            icon: _exporting
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_outlined),
+            tooltip: 'Télécharger le rapport',
+            onPressed: _exporting ? null : _downloadReport,
+          ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _refresh),
         ],
       ),
@@ -103,7 +157,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _tab == 0 ? 'Affluence horaire (24 h)' : 'Affluence journalière (7 jours)',
+                    _tab == 0
+                        ? 'Affluence horaire (24 h)'
+                        : 'Affluence journalière (7 jours)',
                     style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
                   ),
                   const SizedBox(height: 12),
@@ -135,15 +191,32 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Récapitulatif',
-                      style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
+                  Text(
+                    'Récapitulatif',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
+                  ),
                   const SizedBox(height: 10),
                   _RecapLine('Actifs maintenant', '${_stats.activeUsers}'),
-                  _RecapLine('Connexions estimées aujourd’hui', '${_stats.totalUsersToday}'),
-                  _RecapLine('Connexions estimées cette semaine', '${_stats.totalUsersWeek}'),
-                  _RecapLine('Pic', '${_stats.peakHour.toString().padLeft(2, '0')} h — ${_stats.peakHourUsers} utilisateurs'),
-                  _RecapLine('Consommation du jour', '${_stats.gbConsumedToday.toStringAsFixed(1)} Go'),
-                  _RecapLine('Consommation de la semaine', '${_stats.gbConsumedWeek.toStringAsFixed(1)} Go'),
+                  _RecapLine(
+                    'Connexions estimées aujourd’hui',
+                    '${_stats.totalUsersToday}',
+                  ),
+                  _RecapLine(
+                    'Connexions estimées cette semaine',
+                    '${_stats.totalUsersWeek}',
+                  ),
+                  _RecapLine(
+                    'Pic',
+                    '${_stats.peakHour.toString().padLeft(2, '0')} h — ${_stats.peakHourUsers} utilisateurs',
+                  ),
+                  _RecapLine(
+                    'Consommation du jour',
+                    '${_stats.gbConsumedToday.toStringAsFixed(1)} Go',
+                  ),
+                  _RecapLine(
+                    'Consommation de la semaine',
+                    '${_stats.gbConsumedWeek.toStringAsFixed(1)} Go',
+                  ),
                 ],
               ),
             ),
@@ -155,23 +228,44 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                  child: Text('Forfaits les plus choisis',
-                      style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
+                  child: Text(
+                    'Forfaits les plus choisis',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
+                  ),
                 ),
                 ..._stats.topPlans.map(
                   (e) => ListTile(
                     dense: true,
                     title: Text(e.key),
-                    trailing: Text('${e.value}',
-                        style: const TextStyle(fontWeight: FontWeight.w800, color: kGreen)),
+                    trailing: Text(
+                      '${e.value}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: kGreen,
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: _exporting ? null : _downloadReport,
+              icon: const Icon(Icons.download),
+              label: Text(
+                _tab == 0
+                    ? 'Télécharger le rapport du jour'
+                    : 'Télécharger le rapport de la semaine',
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
           Text(
-            'Ces chiffres seront actualisés avec les données de ton activité.',
+            'Les rapports sont exportés en CSV et peuvent être enregistrés ou partagés.',
             style: TextStyle(fontSize: 11, color: isDark ? kMutedDark : kMuted),
           ),
         ],
