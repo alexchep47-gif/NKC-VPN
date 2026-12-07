@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Utilisateur connu côté admin (registre local tant que le serveur n'est pas branché).
+import 'notification_service.dart';
+
+/// Utilisateur connu côté admin (registre local réel).
 class AdminUserRecord {
   AdminUserRecord({
     required this.token,
@@ -10,6 +12,7 @@ class AdminUserRecord {
     this.planName,
     this.planGb,
     this.planDays,
+    this.bandwidthMbps,
     this.expiresAt,
     this.revoked = false,
     this.activatedByAdmin = false,
@@ -20,6 +23,8 @@ class AdminUserRecord {
   String? planName;
   double? planGb;
   int? planDays;
+  /// null = illimitée côté client.
+  double? bandwidthMbps;
   DateTime? expiresAt;
   bool revoked;
   bool activatedByAdmin;
@@ -36,6 +41,7 @@ class AdminUserRecord {
         'planName': planName,
         'planGb': planGb,
         'planDays': planDays,
+        'bandwidthMbps': bandwidthMbps,
         'expiresAt': expiresAt?.toIso8601String(),
         'revoked': revoked,
         'activatedByAdmin': activatedByAdmin,
@@ -49,6 +55,7 @@ class AdminUserRecord {
       planName: j['planName'] as String?,
       planGb: (j['planGb'] as num?)?.toDouble(),
       planDays: (j['planDays'] as num?)?.toInt(),
+      bandwidthMbps: (j['bandwidthMbps'] as num?)?.toDouble(),
       expiresAt: j['expiresAt'] != null
           ? DateTime.tryParse(j['expiresAt'] as String)
           : null,
@@ -58,7 +65,6 @@ class AdminUserRecord {
   }
 }
 
-/// Registre admin local (tokens, activation, révocation).
 class AdminUserService {
   AdminUserService._();
   static final AdminUserService instance = AdminUserService._();
@@ -72,6 +78,8 @@ class AdminUserService {
     copy.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return List.unmodifiable(copy);
   }
+
+  int get activeCount => users.where((u) => u.isActive).length;
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -121,6 +129,7 @@ class AdminUserService {
     u.planName = null;
     u.planGb = null;
     u.planDays = null;
+    u.bandwidthMbps = null;
     u.expiresAt = null;
     await _persist();
 
@@ -132,6 +141,7 @@ class AdminUserService {
       await p.setDouble('nkc_used_gb', 0);
       await p.setDouble('nkc_total_gb', 0);
       await p.remove('nkc_expires_at');
+      await p.remove('nkc_bandwidth_mbps');
       await p.setBool('nkc_token_revoked', true);
     }
     return true;
@@ -156,6 +166,7 @@ class AdminUserService {
     required String planName,
     required double gb,
     required int days,
+    double? bandwidthMbps,
   }) async {
     await load();
     var u = find(token);
@@ -169,6 +180,7 @@ class AdminUserService {
     u.planName = planName;
     u.planGb = gb;
     u.planDays = days;
+    u.bandwidthMbps = bandwidthMbps;
     u.expiresAt = exp;
     u.activatedByAdmin = true;
     await _persist();
@@ -183,11 +195,25 @@ class AdminUserService {
       final label =
           '${exp.day.toString().padLeft(2, '0')}/${exp.month.toString().padLeft(2, '0')}/${exp.year}';
       await p.setString('nkc_expires_at', label);
+      await p.setString('nkc_plan_name', planName);
       await p.setBool('nkc_token_revoked', false);
+      if (bandwidthMbps != null) {
+        await p.setDouble('nkc_bandwidth_mbps', bandwidthMbps);
+      } else {
+        await p.remove('nkc_bandwidth_mbps');
+      }
 
       final hist = p.getStringList('nkc_recharge_history') ?? [];
-      hist.insert(0, 'ADMIN · $planName · $gb Go · $days j · $label');
+      final bwLabel =
+          bandwidthMbps == null ? 'BW illimitée' : 'BW ${bandwidthMbps.toStringAsFixed(0)} Mb/s';
+      hist.insert(0, 'ADMIN · $planName · $gb Go · $days j · $bwLabel · $label');
       await p.setStringList('nkc_recharge_history', hist);
+
+      await NkcNotifications.instance.showPlanActivated(
+        planName: planName,
+        gbLabel: gb.toStringAsFixed(0),
+      );
+      await p.setBool('nkc_plan_just_activated', true);
     }
     return true;
   }
@@ -195,7 +221,7 @@ class AdminUserService {
   String tokensReportCsv() {
     final buf = StringBuffer();
     buf.writeln(
-      'token;created_at;revoked;plan;gb;days;expires_at;activated_by_admin;active',
+      'token;created_at;revoked;plan;gb;days;bandwidth_mbps;expires_at;activated_by_admin;active',
     );
     for (final u in users) {
       buf.writeln(
@@ -205,6 +231,7 @@ class AdminUserService {
         '${u.planName ?? ''};'
         '${u.planGb ?? ''};'
         '${u.planDays ?? ''};'
+        '${u.bandwidthMbps ?? ''};'
         '${u.expiresAt?.toIso8601String() ?? ''};'
         '${u.activatedByAdmin};'
         '${u.isActive}',
