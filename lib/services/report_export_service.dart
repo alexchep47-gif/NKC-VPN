@@ -3,11 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
-/// Export admin en PDF ou image avec filigrane NKC VPN.
+/// Export admin en fichier texte ou image avec filigrane NKC VPN.
 class ReportExportService {
   ReportExportService._();
   static final ReportExportService instance = ReportExportService._();
@@ -16,54 +14,16 @@ class ReportExportService {
     required String title,
     required String body,
   }) async {
-    final doc = pw.Document();
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(32),
-        build: (ctx) => [
-          pw.Header(
-            level: 0,
-            child: pw.Text(
-              title,
-              style: pw.TextStyle(
-                fontSize: 18,
-                fontWeight: pw.FontWeight.bold,
-              ),
-            ),
-          ),
-          pw.SizedBox(height: 12),
-          pw.Text(body, style: const pw.TextStyle(fontSize: 10)),
-          pw.SizedBox(height: 24),
-          pw.Center(
-            child: pw.Opacity(
-              opacity: 0.25,
-              child: pw.Text(
-                'NKC VPN',
-                style: pw.TextStyle(
-                  fontSize: 42,
-                  fontWeight: pw.FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
-          pw.SizedBox(height: 8),
-          pw.Text(
-            'Document confidentiel — ${DateTime.now().toIso8601String()}',
-            style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey),
-          ),
-        ],
-      ),
-    );
-    final bytes = await doc.save();
     final dir = await getTemporaryDirectory();
     final name =
-        'NKC-VPN-rapport-${DateTime.now().millisecondsSinceEpoch}.pdf';
+        'NKC-VPN-rapport-${DateTime.now().millisecondsSinceEpoch}.txt';
     final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
+    final content = '$title\n\n$body\n\n— NKC VPN (confidentiel) —';
+    await file.writeAsString(content, flush: true);
     await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+      [XFile(file.path, mimeType: 'text/plain', name: name)],
       subject: title,
+      text: 'Rapport NKC VPN',
     );
   }
 
