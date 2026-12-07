@@ -16,6 +16,7 @@ class AdminStats {
     required this.hourlyActive,
     required this.dailyActive,
     required this.topPlans,
+    required this.generatedAt,
   });
 
   final int activeUsers;
@@ -28,28 +29,71 @@ class AdminStats {
   final List<int> hourlyActive; // 24 values
   final List<int> dailyActive; // 7 values (lun-dim)
   final List<MapEntry<String, int>> topPlans;
+  final DateTime generatedAt;
 
   String get peakHourLabel {
     final h = peakHour.toString().padLeft(2, '0');
-    return '$h:00 - ${(peakHour + 1) % 24}:00'.padLeft(2, '0');
+    final next = ((peakHour + 1) % 24).toString().padLeft(2, '0');
+    return '$h:00 - $next:00';
+  }
+
+  /// Rapport texte / CSV téléchargeable.
+  String toReportText({required String period}) {
+    final buf = StringBuffer();
+    buf.writeln('NKC VPN — Rapport administrateur');
+    buf.writeln('Période: $period');
+    buf.writeln('Généré le: ${generatedAt.toIso8601String()}');
+    buf.writeln('');
+    buf.writeln('=== RÉSUMÉ ===');
+    buf.writeln('Utilisateurs actifs;${activeUsers}');
+    buf.writeln('Connexions estimées (jour);${totalUsersToday}');
+    buf.writeln('Connexions estimées (semaine);${totalUsersWeek}');
+    buf.writeln('Pic horaire;${peakHourLabel}');
+    buf.writeln('Utilisateurs au pic;${peakHourUsers}');
+    buf.writeln('Go consommés (jour);${gbConsumedToday.toStringAsFixed(2)}');
+    buf.writeln('Go consommés (semaine);${gbConsumedWeek.toStringAsFixed(2)}');
+    buf.writeln('');
+    buf.writeln('=== AFFLUENCE HORAIRE (0-23) ===');
+    buf.writeln('Heure;Actifs');
+    for (var i = 0; i < hourlyActive.length; i++) {
+      buf.writeln('${i.toString().padLeft(2, '0')}h;${hourlyActive[i]}');
+    }
+    buf.writeln('');
+    buf.writeln('=== AFFLUENCE JOURNALIÈRE (Lun→Dim) ===');
+    const days = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+    buf.writeln('Jour;Actifs');
+    for (var i = 0; i < dailyActive.length; i++) {
+      final label = i < days.length ? days[i] : 'J$i';
+      buf.writeln('$label;${dailyActive[i]}');
+    }
+    buf.writeln('');
+    buf.writeln('=== FORFAITS LES PLUS CHOISIS ===');
+    buf.writeln('Forfait;Nombre');
+    for (final e in topPlans) {
+      buf.writeln('${e.key};${e.value}');
+    }
+    buf.writeln('');
+    buf.writeln('© NKC VPN — Rapport confidentiel administrateur');
+    return buf.toString();
   }
 }
 
 class AdminStatsService {
-  /// Codes secrets des 2 administrateurs uniquement.
+  /// Codes secrets des 2 administrateurs (valeurs fixes NKC).
+  static const String kAdminPassword1 = 'NKC-PRFE3PRBF5TK-NKC';
+  static const String kAdminPassword2 = 'NKC-9GB3A765FH9M-NKC';
+
+  /// Éventuels tokens injectés via secrets CI (en complément).
   static final String adminCode1 =
       generatedConfigValues['NKC_ADMIN_TOKEN_1'] ?? '';
   static final String adminCode2 =
       generatedConfigValues['NKC_ADMIN_TOKEN_2'] ?? '';
 
-  /// Genere un jeu de stats realiste (sinusoidales jour/semaine) pour la demo.
-  /// Remplacer par un appel API serveur des que disponible.
   AdminStats snapshot() {
     final now = DateTime.now();
     final rnd = math.Random(now.day * 100 + now.hour);
 
     final hourly = List<int>.generate(24, (h) {
-      // Affluence type: creux nuit, pic 12h et 19h-21h
       final base = 8 +
           18 * math.sin((h - 6) / 24 * 2 * math.pi).clamp(0, 1) +
           22 * math.exp(-math.pow(h - 13, 2) / 18) +
@@ -91,20 +135,33 @@ class AdminStatsService {
         MapEntry('30 Go', 19),
         MapEntry('50 Go', 11),
       ],
+      generatedAt: now,
     );
   }
 
-  /// Vérifie un token administrateur fourni par la configuration protégée.
-  static bool isAdminCode(String input) {
-    final normalized = input
+  static String _normalize(String input) {
+    return input
         .trim()
         .toUpperCase()
         .replaceAll(' ', '')
         .replaceAll('É', 'E')
         .replaceAll('é', 'E');
-    final configuredCodes = [adminCode1, adminCode2]
-        .map((code) => code.trim().toUpperCase())
+  }
+
+  /// Vérifie un mot de passe administrateur.
+  static bool isAdminCode(String input) {
+    final normalized = _normalize(input);
+    if (normalized.isEmpty) return false;
+
+    final fixed = {
+      _normalize(kAdminPassword1),
+      _normalize(kAdminPassword2),
+    };
+    if (fixed.contains(normalized)) return true;
+
+    final fromConfig = [adminCode1, adminCode2]
+        .map(_normalize)
         .where((code) => code.isNotEmpty && !code.startsWith('['));
-    return configuredCodes.contains(normalized);
+    return fromConfig.contains(normalized);
   }
 }
