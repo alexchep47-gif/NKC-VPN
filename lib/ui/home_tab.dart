@@ -1,11 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
 import '../services/notification_service.dart';
 import '../services/vpn_service.dart';
-import 'account_page.dart';
 import 'bandwidth_wave.dart';
 import 'plan_confirm.dart';
 
@@ -82,36 +80,55 @@ class _HomeTabState extends State<HomeTab> {
 
   Future<void> _toggleVpn() async {
     if (_vpnActionInProgress) return;
+
+    // Réponse immédiate UI (0 ms d'attente visuelle)
     if (connected) {
       setState(() => connected = false);
       await NkcNotifications.instance.showVpnStopped();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tu es déconnecté.')),
+        const SnackBar(content: Text('Déconnecté.')),
       );
       return;
     }
 
     if (!hasActivePlan) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Choisis un forfait pour démarrer.')),
+        const SnackBar(
+          content: Text('Ton forfait est expiré ou absent. Choisis un forfait.'),
+        ),
       );
       return;
     }
 
-    setState(() => _vpnActionInProgress = true);
+    setState(() {
+      connected = true;
+      _vpnActionInProgress = true;
+    });
+    await NkcNotifications.instance.showVpnStarted();
+
     try {
       final permissionGranted = await _vpnService.requestPermission();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            permissionGranted
-                ? 'Autorisation VPN accordée. Ton accès attend encore l’activation du service.'
-                : 'Autorisation VPN refusée ou indisponible. Réessaie depuis Démarrer.',
+      if (!permissionGranted) {
+        setState(() => connected = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Sans VPN — navigation normale. Tu peux réessayer plus tard.',
+            ),
           ),
-        ),
-      );
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => connected = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Connexion échouée. Vérifie ton réseau, puis Réessayer.'),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _vpnActionInProgress = false);
     }
@@ -148,18 +165,6 @@ class _HomeTabState extends State<HomeTab> {
             _StatusPill(connected: connected),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: CircleAvatar(
-              radius: 16,
-              backgroundColor: kGreen.withValues(alpha: 0.2),
-              child: const Icon(Icons.person, size: 18, color: kGreen),
-            ),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => AccountPage(token: widget.token)),
-            ),
-          ),
-        ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -172,13 +177,16 @@ class _HomeTabState extends State<HomeTab> {
                 children: [
                   Text(
                     hasActivePlan ? 'Go restants' : 'Aucun forfait actif',
-                    style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 14),
+                    style: TextStyle(
+                      color: isDark ? kMutedDark : kMuted,
+                      fontSize: 13,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     hasActivePlan ? '${remainingGb.toStringAsFixed(1)} Go' : '—',
                     style: TextStyle(
-                      fontSize: 40,
+                      fontSize: 34,
                       fontWeight: FontWeight.w800,
                       color: titleColor,
                     ),
@@ -188,7 +196,8 @@ class _HomeTabState extends State<HomeTab> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
                       child: LinearProgressIndicator(
-                        value: remainingGb / (remainingGb + usedGb).clamp(0.01, 999),
+                        value: remainingGb /
+                            (remainingGb + usedGb).clamp(0.01, 999),
                         minHeight: 8,
                         backgroundColor: Colors.grey.shade200,
                         color: kGreen,
@@ -197,21 +206,12 @@ class _HomeTabState extends State<HomeTab> {
                     const SizedBox(height: 8),
                     Text(
                       expiresAt != null ? 'Expire le $expiresAt' : '',
-                      style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
+                      style: TextStyle(
+                        color: isDark ? kMutedDark : kMuted,
+                        fontSize: 13,
+                      ),
                     ),
                   ],
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Ouvre l\'onglet Forfaits pour recharger')),
-                        );
-                      },
-                      child: const Text('Recharger'),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -222,113 +222,111 @@ class _HomeTabState extends State<HomeTab> {
             downloadMbps: _dl,
             uploadMbps: _ul,
           ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () => Share.share(
-                'Salut ! Teste NKC VPN avec 1 Go offert pendant 24 h. Mon code : ${widget.token}. Chaîne NKC VPN : $kChannel',
-              ),
-              icon: const Icon(Icons.share),
-              label: const Text('Partager ma connexion'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: titleColor,
-                side: BorderSide(color: titleColor),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: openChannel,
-              icon: const Icon(Icons.campaign_outlined),
-              label: const Text('Rejoindre la chaîne NKC VPN'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: kGreen,
-                side: const BorderSide(color: kGreen),
-                padding: const EdgeInsets.symmetric(vertical: 14),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    connected ? 'Connecté' : 'Déconnecté',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    connected
+                        ? 'Serveur auto • débit en direct'
+                        : 'Appuie pour sécuriser ta connexion.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isDark ? kMutedDark : kMuted,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    height: 52,
+                    child: FilledButton(
+                      onPressed: _vpnActionInProgress ? null : _toggleVpn,
+                      style: FilledButton.styleFrom(
+                        backgroundColor:
+                            connected ? Colors.red.shade600 : kNightBlue,
+                        minimumSize: const Size(double.infinity, 52),
+                      ),
+                      child: Text(
+                        connected ? 'DÉCONNECTER' : 'CONNECTER',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
           const SizedBox(height: 20),
           Text(
-            'Forfaits populaires',
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: titleColor),
+            'Mis en avant',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 17,
+              color: titleColor,
+            ),
           ),
           const SizedBox(height: 10),
-          _FeaturedPlanCard(
-            name: 'BEST SELLER 5 Go',
-            price: '500 F',
-            duration: '3 jours',
-            badge: 'BEST SELLER',
-            token: widget.token,
-          ),
-          _FeaturedPlanCard(
-            name: '15 Go',
-            price: '2 000 F',
-            duration: '30 jours',
-            token: widget.token,
-          ),
-          _FeaturedPlanCard(
-            name: '30 Go',
-            price: '3 800 F',
-            duration: '30 jours',
-            token: widget.token,
-          ),
-          const SizedBox(height: 20),
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            child: ListTile(
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              title: Row(
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        connected ? Icons.check_circle : Icons.radio_button_unchecked,
-                        color: connected ? kGreen : (isDark ? kMutedDark : kMuted),
+                  Expanded(
+                    child: Text(
+                      'BEST SELLER 5 Go',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: titleColor,
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        connected ? 'Connecté' : 'Déconnecté',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                          color: titleColor,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    connected
-                        ? 'Serveur automatique • Débit en direct'
-                        : 'Connecte-toi pour activer le partage et voir ton débit.',
-                    style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _vpnActionInProgress ? null : _toggleVpn,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: connected ? Colors.red.shade600 : kGreen,
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: kGreen.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'BEST SELLER',
+                      style: TextStyle(
+                        color: kGreen,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
                       ),
-                      child: _vpnActionInProgress
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : Text(connected ? 'ARRÊTER' : 'DÉMARRER'),
                     ),
                   ),
                 ],
+              ),
+              subtitle: Text(
+                '3 jours • 500 F',
+                style: TextStyle(color: isDark ? kMutedDark : kMuted),
+              ),
+              trailing: Icon(Icons.chevron_right, color: titleColor),
+              onTap: () => showPlanConfirm(
+                context,
+                'BEST SELLER 5 Go',
+                '500 F',
+                '3 jours',
+                widget.token,
               ),
             ),
           ),
@@ -347,7 +345,9 @@ class _StatusPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: connected ? kGreen.withValues(alpha: 0.15) : Colors.grey.shade200,
+        color: connected
+            ? kGreen.withValues(alpha: 0.15)
+            : Colors.grey.shade200,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
@@ -357,56 +357,6 @@ class _StatusPill extends StatelessWidget {
           fontSize: 12,
           fontWeight: FontWeight.w600,
         ),
-      ),
-    );
-  }
-}
-
-class _FeaturedPlanCard extends StatelessWidget {
-  const _FeaturedPlanCard({
-    required this.name,
-    required this.price,
-    required this.duration,
-    required this.token,
-    this.badge,
-  });
-
-  final String name;
-  final String price;
-  final String duration;
-  final String token;
-  final String? badge;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final titleColor = isDark ? Colors.white : kNightBlue;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        title: Row(
-          children: [
-            Expanded(
-              child: Text(name, style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
-            ),
-            if (badge != null)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: kGreen.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  badge!,
-                  style: const TextStyle(color: kGreen, fontSize: 11, fontWeight: FontWeight.w700),
-                ),
-              ),
-          ],
-        ),
-        subtitle: Text('$duration • $price', style: TextStyle(color: isDark ? kMutedDark : kMuted)),
-        trailing: Icon(Icons.chevron_right, color: titleColor),
-        onTap: () => showPlanConfirm(context, name, price, duration, token),
       ),
     );
   }
