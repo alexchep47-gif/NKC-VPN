@@ -81,7 +81,6 @@ class _HomeTabState extends State<HomeTab> {
   Future<void> _toggleVpn() async {
     if (_vpnActionInProgress) return;
 
-    // Réponse immédiate UI (0 ms d'attente visuelle)
     if (connected) {
       setState(() => connected = false);
       await NkcNotifications.instance.showVpnStopped();
@@ -146,7 +145,7 @@ class _HomeTabState extends State<HomeTab> {
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: Image.asset(
-                'assets/branding/nkc-vpn-logo-original.png',
+                kLogoAsset,
                 width: 36,
                 height: 36,
                 fit: BoxFit.cover,
