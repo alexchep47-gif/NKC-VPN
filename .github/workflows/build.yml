@@ -40,7 +40,13 @@ jobs:
         run: dart run tool/generate_config.dart
 
       - name: Analyze
-        run: flutter analyze
+        run: |
+          set +e
+          flutter analyze 2>&1 | tee analyze_out.txt
+          CODE=${PIPESTATUS[0]}
+          echo "--- analyze exit: $CODE ---"
+          cat analyze_out.txt
+          exit $CODE
 
       - name: Test
         run: flutter test
