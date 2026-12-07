@@ -1,5 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../l10n/app_strings.dart';
+
 /// Notifications locales NKC VPN.
 class NkcNotifications {
   NkcNotifications._();
@@ -28,7 +30,6 @@ class NkcNotifications {
       await android?.requestNotificationsPermission();
       _ready = true;
     } catch (_) {
-      // Tests / environnements sans plugin natif.
       _ready = false;
     }
   }
@@ -57,31 +58,53 @@ class NkcNotifications {
 
   Future<void> showVpnStarted() => _show(
         1,
-        'NKC VPN est connecté',
-        'Ta connexion est protégée. Profite de ton forfait.',
+        S.isEn ? 'NKC VPN is connected' : 'NKC VPN est connecté',
+        S.isEn
+            ? 'Your connection is protected. Enjoy your plan.'
+            : 'Ta connexion est protégée. Profite de ton forfait.',
       );
 
   Future<void> showVpnStopped() => _show(
         2,
-        'NKC VPN est déconnecté',
-        'La connexion a été arrêtée.',
+        S.isEn ? 'NKC VPN is disconnected' : 'NKC VPN est déconnecté',
+        S.isEn
+            ? 'The connection has been stopped.'
+            : 'La connexion a été arrêtée.',
       );
 
   Future<void> showQuotaHalf() => _show(
         3,
-        'La moitié de ton forfait est utilisée',
-        'Tu as utilise la moitie de ton forfait. Pense a recharger bientot.',
+        S.isEn
+            ? 'Half of your plan is used'
+            : 'La moitié de ton forfait est utilisée',
+        S.isEn
+            ? 'Consider topping up soon.'
+            : 'Pense à recharger bientôt.',
       );
 
   Future<void> showPlanExpired() => _show(
         4,
-        'Forfait expiré',
-        'Ton forfait NKC VPN est expiré. Recharge pour continuer.',
+        S.isEn ? 'Plan expired' : 'Forfait expiré',
+        S.isEn
+            ? 'Your NKC VPN plan has expired. Top up to continue.'
+            : 'Ton forfait NKC VPN est expiré. Recharge pour continuer.',
       );
 
   Future<void> showUpdateAvailable(String version) => _show(
         5,
-        'Mise à jour disponible',
-        'NKC VPN $version est prêt. Ouvre Compte pour la télécharger.',
+        S.isEn ? 'Update available' : 'Mise à jour disponible',
+        S.isEn
+            ? 'NKC VPN $version is ready.'
+            : 'NKC VPN $version est prêt.',
+      );
+
+  Future<void> showPlanActivated({
+    required String planName,
+    required String gbLabel,
+  }) =>
+      _show(
+        6,
+        S.planActivatedTitle,
+        S.planActivatedBody(planName, gbLabel),
       );
 }
