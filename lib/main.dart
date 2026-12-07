@@ -2,12 +2,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'constants.dart';
 import 'services/notification_service.dart';
+import 'services/settings_store.dart';
 import 'theme/theme_controller.dart';
 import 'ui/main_shell.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ThemeController.instance.load();
+  await SettingsStore.instance.load();
   await NkcNotifications.instance.init();
   runApp(const NkcVpnApp());
 }
