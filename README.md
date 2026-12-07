@@ -2,6 +2,8 @@
 
 Client Android NKC VPN pour activer un accès vendu par token, consulter son forfait et son quota, puis se connecter aux serveurs NKC VPN lorsque la configuration serveur sera fournie.
 
+**Version actuelle : 2.3.1** · [Télécharger la dernière release](https://github.com/alexchep47-gif/NKC-VPN/releases/latest) · [Dépôt GitHub](https://github.com/alexchep47-gif/NKC-VPN)
+
 La v1 cible Android. La v2 iPhone n’est pas incluse dans ce dépôt.
 
 ## État actuel
@@ -42,42 +44,19 @@ flutter build apk --release
 
 Le VPN réel ne doit pas être déclaré fonctionnel si le protocole et le serveur ne sont pas configurés.
 
-## GitHub
+## GitHub et publication
 
-Crée un dépôt privé ou public nommé `NKC-VPN`, avec la branche par défaut `main`, puis connecte ce dossier :
+- Dépôt : https://github.com/alexchep47-gif/NKC-VPN
+- Releases Android : https://github.com/alexchep47-gif/NKC-VPN/releases/latest
+- Version préparée : `2.3.1` (build `27`)
 
-```bash
-git init -b main
-git remote add origin https://github.com/<TON_COMPTE_GITHUB>/NKC-VPN.git
-git add .
-git commit -m "Initial NKC VPN Android app"
-git push -u origin main
-```
-
-Ne remplace pas `<TON_COMPTE_GITHUB>` par une valeur inventée. Utilise ton compte ou ton organisation réelle.
-
-Le workflow `.github/workflows/build.yml` se déclenche à chaque push sur `main`. Il exécute :
-
-1. checkout ;
-2. Flutter stable ;
-3. `flutter pub get` ;
-4. génération de la configuration placeholder ;
-5. `flutter analyze` ;
-6. `flutter test` ;
-7. `flutter build apk --release` ;
-8. téléversement de l’artifact `NKC-VPN-v1.0.0.apk`.
+Le workflow `.github/workflows/build.yml` vérifie les pull requests et les pushes sur `main` avec Flutter stable, `flutter analyze`, `flutter test` et un build APK release. À la fusion sur `main`, il publie la release GitHub `v2.3.1` avec `NKC-VPN-v2.3.1.apk`. Vérifie que l'exécution Actions est verte avant de distribuer l'APK.
 
 ## Télécharger l’APK
 
-Après le push :
+Après publication, ouvre [la dernière release](https://github.com/alexchep47-gif/NKC-VPN/releases/latest) et télécharge `NKC-VPN-v2.3.1.apk`. L’artifact temporaire du workflow est nommé `NKC-VPN-v2.3.1`.
 
-1. ouvre l’onglet **Actions** du dépôt GitHub ;
-2. ouvre le workflow **Build NKC VPN Android** ;
-3. sélectionne l’exécution liée au commit ;
-4. vérifie que le workflow est vert ;
-5. dans **Artifacts**, télécharge `NKC-VPN-v1.0.0.apk`.
-
-Un workflow rouge signifie que la tâche n’est pas terminée. Copie le nom de l’étape rouge et son erreur pour permettre la correction.
+Ce dépôt ne publie pas de site web : l’URL GitHub Pages `https://alexchep47-gif.github.io/NKC-VPN/` répond actuellement 404. Le dépôt et la page Releases ci-dessus sont les liens publics disponibles.
 
 ## Secrets GitHub Actions
 
@@ -96,3 +75,11 @@ La session est conservée uniquement en mémoire pour le moment. Aucun mot de pa
 ## Sources de configuration
 
 Les clés prévues sont documentées dans [`.env.example`](.env.example). Les valeurs inconnues restent `[À REMPLIR]` et bloquent uniquement la fonction qui en dépend.
+
+## Codes administrateur
+
+Les deux codes administrateur ont été renouvelés pour la version 2.3.1. Les codes en clair ne sont pas publiés dans ce README; seules leurs empreintes SHA-256 sont stockées dans le code. Le tableau de bord utilise des statistiques de démonstration locales : ce verrou côté client ne remplace pas une authentification et une autorisation côté serveur.
+
+## Site et releases
+
+Ce dépôt contient une application Android et ne publie pas de site web. La page publique du projet est [NKC-VPN sur GitHub](https://github.com/alexchep47-gif/NKC-VPN); les versions Android sont disponibles dans [Releases](https://github.com/alexchep47-gif/NKC-VPN/releases/latest).

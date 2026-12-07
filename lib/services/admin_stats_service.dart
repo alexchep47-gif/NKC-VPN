@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:math' as math;
+
+import 'package:crypto/crypto.dart';
 
 /// Statistiques admin (demo locale tant que le serveur n'est pas branche).
 /// Acces reserve aux deux administrateurs NKC.
@@ -34,9 +37,11 @@ class AdminStats {
 }
 
 class AdminStatsService {
-  /// Codes secrets des 2 administrateurs uniquement.
-  static const String adminCode1 = 'CROISSANT';
-  static const String adminCode2 = 'DECROISSANT';
+  /// Hashes SHA-256 des deux codes secrets. Les codes en clair ne sont pas commités.
+  static const Set<String> _adminCodeHashes = {
+    '29a4b2be688ec3022f1b47297f66e361e970636063c2e78dc3f607296733ecc2',
+    'e72bfd32572c49248cfa41745c35ff92d451a552620923f7067fdc97c5110670',
+  };
 
   /// Genere un jeu de stats realiste (sinusoidales jour/semaine) pour la demo.
   /// Remplacer par un appel API serveur des que disponible.
@@ -90,14 +95,10 @@ class AdminStatsService {
     );
   }
 
-  /// Codes admin uniquement : CROISSANT et DECROISSANT (accents ignores).
+  /// Vérifie un code administrateur sans conserver le code en clair dans le dépôt.
   static bool isAdminCode(String input) {
-    final normalized = input
-        .trim()
-        .toUpperCase()
-        .replaceAll(' ', '')
-        .replaceAll('É', 'E')
-        .replaceAll('é', 'E');
-    return normalized == adminCode1 || normalized == adminCode2;
+    final normalized = input.trim().toUpperCase().replaceAll(' ', '');
+    final digest = sha256.convert(utf8.encode(normalized)).toString();
+    return _adminCodeHashes.contains(digest);
   }
 }
