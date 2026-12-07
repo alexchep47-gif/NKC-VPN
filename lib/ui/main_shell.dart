@@ -68,8 +68,15 @@ class _MainShellState extends State<MainShell> {
     var token = prefs.getString('nkc_token');
     if (token == null || token.isEmpty) {
       final rnd = Random.secure();
-      final code = List.generate(6, (_) => rnd.nextInt(10)).join();
-      token = 'NKC-$code';
+      const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      final groups = List.generate(
+        6,
+        (_) => List.generate(
+          4,
+          (_) => alphabet[rnd.nextInt(alphabet.length)],
+        ).join(),
+      );
+      token = 'NKC-${groups.join('-')}';
       await prefs.setString('nkc_token', token);
     }
     if (mounted) {

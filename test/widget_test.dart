@@ -23,4 +23,17 @@ void main() {
     expect(find.text('Déconnecté'), findsWidgets);
     expect(find.textContaining('simulation'), findsNothing);
   });
+
+  testWidgets('new tokens use the secure alphanumeric format',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(const NkcVpnApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('nkc_token');
+    expect(token, matches(RegExp(r'^NKC-[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$')));
+  });
 }

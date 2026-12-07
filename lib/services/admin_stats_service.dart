@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../config/generated_config.dart';
+
 /// Statistiques admin (demo locale tant que le serveur n'est pas branche).
 /// Acces reserve aux deux administrateurs NKC.
 class AdminStats {
@@ -35,8 +37,10 @@ class AdminStats {
 
 class AdminStatsService {
   /// Codes secrets des 2 administrateurs uniquement.
-  static const String adminCode1 = 'CROISSANT';
-  static const String adminCode2 = 'DECROISSANT';
+  static final String adminCode1 =
+      generatedConfigValues['NKC_ADMIN_TOKEN_1'] ?? '';
+  static final String adminCode2 =
+      generatedConfigValues['NKC_ADMIN_TOKEN_2'] ?? '';
 
   /// Genere un jeu de stats realiste (sinusoidales jour/semaine) pour la demo.
   /// Remplacer par un appel API serveur des que disponible.
@@ -90,7 +94,7 @@ class AdminStatsService {
     );
   }
 
-  /// Codes admin uniquement : CROISSANT et DECROISSANT (accents ignores).
+  /// Vérifie un token administrateur fourni par la configuration protégée.
   static bool isAdminCode(String input) {
     final normalized = input
         .trim()
@@ -98,6 +102,9 @@ class AdminStatsService {
         .replaceAll(' ', '')
         .replaceAll('É', 'E')
         .replaceAll('é', 'E');
-    return normalized == adminCode1 || normalized == adminCode2;
+    final configuredCodes = [adminCode1, adminCode2]
+        .map((code) => code.trim().toUpperCase())
+        .where((code) => code.isNotEmpty && !code.startsWith('['));
+    return configuredCodes.contains(normalized);
   }
 }

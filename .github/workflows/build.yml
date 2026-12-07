@@ -34,6 +34,9 @@ jobs:
         run: flutter pub get
 
       - name: Generate placeholder configuration
+        env:
+          NKC_ADMIN_TOKEN_1: ${{ secrets.NKC_ADMIN_TOKEN_1 }}
+          NKC_ADMIN_TOKEN_2: ${{ secrets.NKC_ADMIN_TOKEN_2 }}
         run: dart run tool/generate_config.dart
 
       - name: Analyze
