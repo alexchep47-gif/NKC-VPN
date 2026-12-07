@@ -1,36 +1,29 @@
 # NKC VPN
 
-Client Android NKC VPN pour activer un accès vendu par token, consulter son forfait et son quota, puis se connecter aux serveurs NKC VPN lorsque la configuration serveur sera fournie.
+Client Android **NKC VPN** — connexion, forfaits, partage et parrainage.
 
-La v1 cible Android. La v2 iPhone n’est pas incluse dans ce dépôt.
+**Site :** [https://alexchep47-gif.github.io/NKC-VPN/](https://alexchep47-gif.github.io/NKC-VPN/)  
+**Dernière APK :** [Releases / Latest](https://github.com/alexchep47-gif/NKC-VPN/releases/latest)
 
-## État actuel
+Slogan : *Un VPN rapide, stable et simple.*
 
-L’application contient le mode démo, la configuration par `.env`, les modèles token/forfait/quota, l’écran d’activation, l’abstraction API, l’abstraction VPN et les protections de session. La connexion réelle reste désactivée tant que le protocole, le serveur et le contrat API ne sont pas fournis.
+## Télécharger
 
-Le serveur doit rester l’autorité pour l’activation, le quota, l’expiration et la révocation. L’application ne contourne aucun système de facturation opérateur.
+1. Ouvre [la dernière release](https://github.com/alexchep47-gif/NKC-VPN/releases/latest).
+2. Télécharge `NKC-VPN-vX.Y.Z.apk`.
+3. Autorise les sources inconnues, puis installe.
 
-## Configuration locale
+Android 9+ · APK < 70 Mo.
 
-Copie le modèle sans partager tes secrets :
+## Fonctionnalités
 
-```bash
-cp .env.example .env
-```
+- Accueil = **Connecter** (1 action principale)
+- Forfaits officiels (BEST SELLER 5 Go / 3 jours / 500 F mis en avant)
+- Paramètres : token, partage, mode sombre, langue, support
+- Parrainage 5 amis = 1 Go
+- Notifications (connexion, quota 50 %, expiration, mises à jour)
 
-Remplis ensuite les valeurs dans `.env`. Le fichier `.env` est ignoré par Git et ne doit jamais être commité, envoyé dans le chat ou publié.
-
-Génère la configuration Dart avant d’analyser ou de lancer l’application :
-
-```bash
-dart run tool/generate_config.dart
-```
-
-Sans `.env`, le générateur produit uniquement des placeholders et l’application reste utilisable en mode démo. La configuration générée est ignorée par Git.
-
-## Vérifications locales
-
-Avec Flutter stable installé :
+## Développement
 
 ```bash
 flutter pub get
@@ -40,59 +33,16 @@ flutter test
 flutter build apk --release
 ```
 
-Le VPN réel ne doit pas être déclaré fonctionnel si le protocole et le serveur ne sont pas configurés.
+Secrets et placeholders : voir `.env.example`. Ne jamais committer `.env`.
 
-## GitHub
+## GitHub Pages
 
-Crée un dépôt privé ou public nommé `NKC-VPN`, avec la branche par défaut `main`, puis connecte ce dossier :
+La page publique est dans `docs/` et se déploie via `.github/workflows/pages.yml`.
 
-```bash
-git init -b main
-git remote add origin https://github.com/<TON_COMPTE_GITHUB>/NKC-VPN.git
-git add .
-git commit -m "Initial NKC VPN Android app"
-git push -u origin main
-```
+Si le site n’apparaît pas encore :
 
-Ne remplace pas `<TON_COMPTE_GITHUB>` par une valeur inventée. Utilise ton compte ou ton organisation réelle.
+1. **Settings → Pages**
+2. Source : **GitHub Actions**
+3. Relance le workflow **Deploy GitHub Pages**
 
-Le workflow `.github/workflows/build.yml` se déclenche à chaque push sur `main`. Il exécute :
-
-1. checkout ;
-2. Flutter stable ;
-3. `flutter pub get` ;
-4. génération de la configuration placeholder ;
-5. `flutter analyze` ;
-6. `flutter test` ;
-7. `flutter build apk --release` ;
-8. téléversement de l’artifact `NKC-VPN-v1.0.0.apk`.
-
-## Télécharger l’APK
-
-Après le push :
-
-1. ouvre l’onglet **Actions** du dépôt GitHub ;
-2. ouvre le workflow **Build NKC VPN Android** ;
-3. sélectionne l’exécution liée au commit ;
-4. vérifie que le workflow est vert ;
-5. dans **Artifacts**, télécharge `NKC-VPN-v1.0.0.apk`.
-
-Un workflow rouge signifie que la tâche n’est pas terminée. Copie le nom de l’étape rouge et son erreur pour permettre la correction.
-
-## Secrets GitHub Actions
-
-Aucune clé réelle n’est actuellement nécessaire au workflow de démonstration. Lorsque l’API réelle sera prête et qu’une valeur devra être injectée dans GitHub Actions :
-
-1. ouvre **Settings > Secrets and variables > Actions** ;
-2. clique sur **New repository secret** ;
-3. utilise le nom exact communiqué pour la clé ;
-4. colle la valeur uniquement dans le champ Secret ;
-5. ne mets jamais cette valeur dans le YAML, le code ou un commit.
-
-## Données et sécurité
-
-La session est conservée uniquement en mémoire pour le moment. Aucun mot de passe, numéro de carte, historique de navigation, contenu de trafic ou clé API n’est écrit dans les logs. Voir [`docs/DATA_HANDLING.md`](docs/DATA_HANDLING.md).
-
-## Sources de configuration
-
-Les clés prévues sont documentées dans [`.env.example`](.env.example). Les valeurs inconnues restent `[À REMPLIR]` et bloquent uniquement la fonction qui en dépend.
+Lien attendu : `https://alexchep47-gif.github.io/NKC-VPN/`
