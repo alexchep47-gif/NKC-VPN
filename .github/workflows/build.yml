@@ -40,26 +40,17 @@ jobs:
         run: dart run tool/generate_config.dart
 
       - name: Analyze
-        continue-on-error: true
         run: |
           set +e
-          flutter analyze 2>&1 | tee analyze_out.txt
-          exit 0
-
-      - name: Upload analyze log
-        uses: actions/upload-artifact@v4
-        with:
-          name: analyze-out
-          path: analyze_out.txt
-          if-no-files-found: ignore
-
-      - name: Fail if analyze had errors
-        run: |
-          if grep -E "error •" analyze_out.txt; then
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze_out.txt
+          CODE=${PIPESTATUS[0]}
+          if grep -q "error •" analyze_out.txt; then
+            echo "Found analyzer errors"
             cat analyze_out.txt
             exit 1
           fi
-          cat analyze_out.txt || true
+          # infos/warnings alone do not fail the build
+          exit 0
 
       - name: Test
         run: flutter test
@@ -99,11 +90,11 @@ jobs:
             NKC VPN 2.5.5 — Android 9+
 
             - Conditions & confidentialité dans l’app (plus de lien GitHub)
-            - Langue FR/EN pour l’interface
-            - Notification à l’activation admin + forfait visible
-            - Bande passante mesurée (échantillons réseau) quand connecté
-            - Admin : stats locales réelles, PDF/image filigrane NKC, limite Mb/s à l’activation
-            - Partage : hotspot système + IP/proxy HTTP 44355 / SOCKS 10808
+            - Langue FR/EN
+            - Notification activation admin + forfait visible
+            - Bande passante mesurée en direct quand connecté
+            - Admin : données locales réelles, PDF/image filigrane, limite Mb/s
+            - Partage hotspot + proxy HTTP 44355 / SOCKS 10808
 
             **Installation**
             1. Télécharge `NKC-VPN-v2.5.5.apk`
