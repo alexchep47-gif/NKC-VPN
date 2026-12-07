@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
+import '../services/admin_user_service.dart';
 import '../services/notification_service.dart';
 import '../services/update_service.dart';
 import 'forfaits_tab.dart';
@@ -79,6 +80,8 @@ class _MainShellState extends State<MainShell> {
       token = 'NKC-${groups.join('-')}';
       await prefs.setString('nkc_token', token);
     }
+    // Registre admin local (tokens visibles uniquement après code admin).
+    await AdminUserService.instance.ensureRegistered(token);
     if (mounted) {
       setState(() {
         _token = token;
