@@ -83,8 +83,22 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(color: kGreen)),
+      return Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                'assets/branding/nkc-vpn-logo-original.png',
+                width: 128,
+                height: 128,
+                fit: BoxFit.contain,
+              ),
+              const SizedBox(height: 20),
+              const CircularProgressIndicator(color: kGreen),
+            ],
+          ),
+        ),
       );
     }
 
