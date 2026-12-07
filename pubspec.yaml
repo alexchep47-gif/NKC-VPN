@@ -2,7 +2,7 @@ name: nkc_vpn
 description: "NKC VPN — client Android original, token, forfaits, partage et parrainage."
 publish_to: 'none'
 
-version: 2.5.4+33
+version: 2.5.5+34
 
 environment:
   sdk: ^3.5.0
@@ -21,6 +21,7 @@ dependencies:
   flutter_local_notifications: ^18.0.1
   package_info_plus: ^8.1.2
   http: ^1.2.2
+  pdf: ^3.11.1
 
 dev_dependencies:
   flutter_test:
