@@ -23,13 +23,12 @@ class AdminDashboardPage extends StatefulWidget {
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
 }
 
-class _AdminDashboardPageState extends State<AdminDashboardPage>
-    with SingleTickerProviderStateMixin {
+class _AdminDashboardPageState extends State<AdminDashboardPage> {
   late AdminStats _stats;
+  int _section = 0; // 0 stats, 1 tokens, 2 actions
   int _statsTab = 0;
   bool _exporting = false;
-  late TabController _tabs;
-  List<AdminUserRecord> _users = [];
+  List<AdminUserRecord> _users = const [];
 
   static const _plans = <_AdminPlan>[
     _AdminPlan('TEST 1 Go', 1, 1),
@@ -48,15 +47,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
     _stats = AdminStatsService().snapshot();
     _loadUsers();
-  }
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
   }
 
   Future<void> _loadUsers() async {
@@ -70,6 +62,17 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
     _loadUsers();
   }
 
+  Future<void> _shareCsv(String fileName, String text, String subject) async {
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/$fileName');
+    await file.writeAsString(text, flush: true);
+    await Share.shareXFiles(
+      [XFile(file.path, mimeType: 'text/csv', name: fileName)],
+      subject: subject,
+      text: subject,
+    );
+  }
+
   Future<void> _downloadStatsReport() async {
     if (_exporting) return;
     setState(() => _exporting = true);
@@ -81,14 +84,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
           .split('.')
           .first;
       final fileName = 'NKC-VPN-rapport-${period.toLowerCase()}-$stamp.csv';
-      final text = _stats.toReportText(period: period);
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$fileName');
-      await file.writeAsString(text, flush: true);
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'text/csv', name: fileName)],
-        subject: 'Rapport NKC VPN — $period',
-        text: 'Rapport administrateur NKC VPN ($period).',
+      await _shareCsv(
+        fileName,
+        _stats.toReportText(period: period),
+        'Rapport NKC VPN — $period',
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -115,14 +114,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
           .split('.')
           .first;
       final fileName = 'NKC-VPN-tokens-$stamp.csv';
-      final text = AdminUserService.instance.tokensReportCsv();
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$fileName');
-      await file.writeAsString(text, flush: true);
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'text/csv', name: fileName)],
-        subject: 'Tokens NKC VPN',
-        text: 'Liste des tokens utilisateurs NKC VPN.',
+      await _shareCsv(
+        fileName,
+        AdminUserService.instance.tokensReportCsv(),
+        'Tokens NKC VPN',
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -180,8 +175,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'Activation admin sans paiement. Le forfait s’applique '
-                  'immédiatement si le token est sur cet appareil.',
+                  'Activation admin sans paiement.',
                   style: TextStyle(fontSize: 13),
                 ),
                 const SizedBox(height: 12),
@@ -250,7 +244,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
       SnackBar(
         content: Text(
           done
-              ? 'Forfait « ${plan.name} » activé pour ce token.'
+              ? 'Forfait « ${plan.name} » activé.'
               : 'Échec (token peut-être révoqué).',
         ),
       ),
@@ -269,29 +263,34 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _refresh),
         ],
-        bottom: TabBar(
-          controller: _tabs,
-          labelColor: kGreen,
-          unselectedLabelColor: isDark ? kMutedDark : kMuted,
-          tabs: const [
-            Tab(text: 'Stats'),
-            Tab(text: 'Tokens'),
-            Tab(text: 'Actions'),
-          ],
-        ),
       ),
-      body: TabBarView(
-        controller: _tabs,
+      body: Column(
         children: [
-          _buildStatsTab(isDark, titleColor),
-          _buildTokensTab(isDark, titleColor),
-          _buildActionsTab(isDark, titleColor),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 0, label: Text('Stats')),
+                ButtonSegment(value: 1, label: Text('Tokens')),
+                ButtonSegment(value: 2, label: Text('Actions')),
+              ],
+              selected: {_section},
+              onSelectionChanged: (s) => setState(() => _section = s.first),
+            ),
+          ),
+          Expanded(
+            child: _section == 0
+                ? _buildStats(isDark, titleColor)
+                : _section == 1
+                    ? _buildTokens(isDark, titleColor)
+                    : _buildActions(isDark, titleColor),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildStatsTab(bool isDark, Color titleColor) {
+  Widget _buildStats(bool isDark, Color titleColor) {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -325,7 +324,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
           children: [
             Expanded(
               child: _StatCard(
-                label: 'Go consommés aujourd’hui',
+                label: 'Go du jour',
                 value: _stats.gbConsumedToday.toStringAsFixed(1),
                 icon: Icons.cloud_download,
               ),
@@ -333,7 +332,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
             const SizedBox(width: 10),
             Expanded(
               child: _StatCard(
-                label: 'Go (semaine)',
+                label: 'Go semaine',
                 value: _stats.gbConsumedWeek.toStringAsFixed(0),
                 icon: Icons.calendar_view_week,
               ),
@@ -343,12 +342,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         const SizedBox(height: 16),
         SegmentedButton<int>(
           segments: const [
-            ButtonSegment(value: 0, label: Text('Jour'), icon: Icon(Icons.today)),
-            ButtonSegment(
-              value: 1,
-              label: Text('Semaine'),
-              icon: Icon(Icons.date_range),
-            ),
+            ButtonSegment(value: 0, label: Text('Jour')),
+            ButtonSegment(value: 1, label: Text('Semaine')),
           ],
           selected: {_statsTab},
           onSelectionChanged: (s) => setState(() => _statsTab = s.first),
@@ -357,55 +352,35 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _statsTab == 0
-                      ? 'Affluence horaire (24 h)'
-                      : 'Affluence journalière (7 jours)',
-                  style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
+            child: SizedBox(
+              height: 140,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _BarPainter(
+                  values: _statsTab == 0
+                      ? _stats.hourlyActive
+                      : _stats.dailyActive,
+                  color: kGreen,
                 ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 140,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _BarPainter(
-                      values: _statsTab == 0
-                          ? _stats.hourlyActive
-                          : _stats.dailyActive,
-                      color: kGreen,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
         const SizedBox(height: 16),
-        SizedBox(
-          width: double.infinity,
-          height: 52,
-          child: FilledButton.icon(
-            onPressed: _exporting ? null : _downloadStatsReport,
-            icon: const Icon(Icons.download),
-            label: Text(
-              _statsTab == 0
-                  ? 'Télécharger rapport du jour'
-                  : 'Télécharger rapport de la semaine',
-            ),
-          ),
+        FilledButton.icon(
+          onPressed: _exporting ? null : _downloadStatsReport,
+          icon: const Icon(Icons.download),
+          label: const Text('Télécharger le rapport'),
         ),
       ],
     );
   }
 
-  Widget _buildTokensTab(bool isDark, Color titleColor) {
+  Widget _buildTokens(bool isDark, Color titleColor) {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: Row(
             children: [
               Expanded(
@@ -426,8 +401,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
           child: _users.isEmpty
               ? Center(
                   child: Text(
-                    'Aucun token enregistré pour le moment.\n'
-                    'Les tokens s’ajoutent à l’ouverture de l’app.',
+                    'Aucun token enregistré.\nOuvre l’app une fois pour en créer.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: isDark ? kMutedDark : kMuted),
                   ),
@@ -498,7 +472,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
     );
   }
 
-  Widget _buildActionsTab(bool isDark, Color titleColor) {
+  Widget _buildActions(bool isDark, Color titleColor) {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -531,11 +505,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Accès protégé par mot de passe administrateur uniquement.',
-          style: TextStyle(fontSize: 12, color: isDark ? kMutedDark : kMuted),
         ),
       ],
     );
