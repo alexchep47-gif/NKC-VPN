@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
+import '../services/locale_controller.dart';
 import '../services/settings_store.dart';
 
 class LanguagePage extends StatefulWidget {
@@ -20,7 +21,7 @@ class _LanguagePageState extends State<LanguagePage> {
   }
 
   Future<void> _select(String code) async {
-    await SettingsStore.instance.setLanguage(code);
+    await LocaleController.instance.setLanguage(code);
     if (!mounted) return;
     setState(() => _lang = code);
     ScaffoldMessenger.of(context).showSnackBar(
