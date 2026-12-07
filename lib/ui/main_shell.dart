@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
 import '../services/admin_user_service.dart';
 import '../services/notification_service.dart';
 import '../services/update_service.dart';
@@ -45,19 +46,23 @@ class _MainShellState extends State<MainShell> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Mise à jour disponible'),
+        title: Text(S.isEn ? 'Update available' : 'Mise à jour disponible'),
         content: Text(
-          'La version ${info.latestVersion} est disponible '
-          '(actuelle : ${info.currentVersion}).',
+          S.isEn
+              ? 'Version ${info.latestVersion} is available (current: ${info.currentVersion}).'
+              : 'La version ${info.latestVersion} est disponible (actuelle : ${info.currentVersion}).',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Plus tard')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.isEn ? 'Later' : 'Plus tard'),
+          ),
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
               UpdateService().openUpdate(info);
             },
-            child: const Text('Mettre à jour'),
+            child: Text(S.isEn ? 'Update' : 'Mettre à jour'),
           ),
         ],
       ),
@@ -80,7 +85,6 @@ class _MainShellState extends State<MainShell> {
       token = 'NKC-${groups.join('-')}';
       await prefs.setString('nkc_token', token);
     }
-    // Registre admin local (tokens visibles uniquement après code admin).
     await AdminUserService.instance.ensureRegistered(token);
     if (mounted) {
       setState(() {
@@ -98,12 +102,7 @@ class _MainShellState extends State<MainShell> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Image.asset(
-                kLogoAsset,
-                width: 128,
-                height: 128,
-                fit: BoxFit.contain,
-              ),
+              Image.asset(kLogoAsset, width: 128, height: 128, fit: BoxFit.contain),
               const SizedBox(height: 20),
               const CircularProgressIndicator(color: kGreen),
             ],
@@ -123,21 +122,21 @@ class _MainShellState extends State<MainShell> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home, color: kGreen),
-            label: 'Accueil',
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home, color: kGreen),
+            label: S.home,
           ),
           NavigationDestination(
-            icon: Icon(Icons.local_offer_outlined),
-            selectedIcon: Icon(Icons.local_offer, color: kGreen),
-            label: 'Forfaits',
+            icon: const Icon(Icons.local_offer_outlined),
+            selectedIcon: const Icon(Icons.local_offer, color: kGreen),
+            label: S.plans,
           ),
           NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings, color: kGreen),
-            label: 'Paramètres',
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings, color: kGreen),
+            label: S.settings,
           ),
         ],
       ),
