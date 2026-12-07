@@ -25,8 +25,8 @@ class _HomeTabState extends State<HomeTab> {
   bool hasActivePlan = false;
   bool _quotaNotified = false;
   bool _expiredNotified = false;
-  double _dl = 12;
-  double _ul = 4;
+  final double _dl = 12;
+  final double _ul = 4;
 
   @override
   void initState() {
