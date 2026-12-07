@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NKC VPN — Un VPN rapide, stable et simple</title>
+  <meta name="description" content="NKC VPN : client Android original. Télécharge l’APK, active ton forfait et reste connecté." />
+  <meta property="og:title" content="NKC VPN" />
+  <meta property="og:description" content="Un VPN rapide, stable et simple." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" href="https://github.com/alexchep47-gif/NKC-VPN/raw/main/assets/branding/nkc-vpn-logo-original.png" />
+  <style>
+    :root {
+      --green: #00A86B;
+      --navy: #0A1F44;
+      --bg: #F5F7FA;
+      --card: #ffffff;
+      --muted: #6B7280;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--navy);
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 32px 16px 64px;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 32px;
+    }
+    .logo {
+      width: 96px;
+      height: 96px;
+      border-radius: 20px;
+      object-fit: cover;
+      box-shadow: 0 8px 24px rgba(10, 31, 68, 0.12);
+    }
+    h1 {
+      font-size: 2rem;
+      font-weight: 800;
+      margin: 16px 0 8px;
+    }
+    .slogan {
+      color: var(--muted);
+      font-size: 1.05rem;
+      margin: 0;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 4px 16px rgba(10, 31, 68, 0.06);
+      margin-bottom: 16px;
+    }
+    .btn {
+      display: inline-block;
+      background: var(--green);
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+      padding: 14px 24px;
+      border-radius: 12px;
+      font-size: 1rem;
+      border: none;
+      cursor: pointer;
+    }
+    .btn:hover { filter: brightness(0.95); }
+    .btn-outline {
+      background: transparent;
+      color: var(--navy);
+      border: 2px solid var(--navy);
+      margin-left: 8px;
+    }
+    .actions { text-align: center; margin-top: 8px; }
+    ul { padding-left: 1.2rem; margin: 12px 0 0; }
+    li { margin: 6px 0; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    footer {
+      text-align: center;
+      margin-top: 40px;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    a.link { color: var(--green); font-weight: 600; }
+    .badge {
+      display: inline-block;
+      background: rgba(0, 168, 107, 0.12);
+      color: var(--green);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <img
+        class="logo"
+        src="https://github.com/alexchep47-gif/NKC-VPN/raw/main/assets/branding/nkc-vpn-logo-original.png"
+        alt="Logo NKC VPN"
+        width="96"
+        height="96"
+      />
+      <h1>NKC VPN</h1>
+      <p class="slogan">Un VPN rapide, stable et simple.</p>
+    </header>
+
+    <div class="card">
+      <span class="badge">Android 9+</span>
+      <h2 style="margin:0 0 8px;font-size:1.25rem;">Télécharger l’application</h2>
+      <p class="muted" style="margin:0 0 16px;">
+        Dernière version officielle depuis GitHub Releases.
+      </p>
+      <div class="actions">
+        <a class="btn" id="download" href="https://github.com/alexchep47-gif/NKC-VPN/releases/latest">
+          Télécharger l’APK
+        </a>
+        <a class="btn btn-outline" href="https://github.com/alexchep47-gif/NKC-VPN">
+          Code source
+        </a>
+      </div>
+      <p class="muted" style="margin-top:16px;text-align:center;">
+        Version affichée : <strong id="ver">…</strong>
+      </p>
+    </div>
+
+    <div class="card">
+      <h2 style="margin:0 0 8px;font-size:1.15rem;">Fonctionnalités</h2>
+      <ul>
+        <li>Connexion VPN + suivi des Go restants</li>
+        <li>Forfaits officiels (TEST, FLASH, SEMAINE, MOIS…)</li>
+        <li>Partage Wi-Fi / HTTP 44355 / SOCKS 10808</li>
+        <li>Parrainage : 5 amis = 1 Go gratuit</li>
+        <li>Mode sombre, notifications, mises à jour OTA</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2 style="margin:0 0 8px;font-size:1.15rem;">Installation</h2>
+      <ol style="margin:0;padding-left:1.2rem;">
+        <li>Télécharge l’APK ci-dessus.</li>
+        <li>Autorise l’installation depuis des sources inconnues.</li>
+        <li>Ouvre le fichier <code>.apk</code> et installe.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2 style="margin:0 0 8px;font-size:1.15rem;">Support</h2>
+      <p class="muted" style="margin:0;">
+        Chaîne WhatsApp &
+        <a class="link" href="https://whatsapp.com/channel/0029VbEAT2y2Jl88nIN97r3H">Rejoindre</a>
+        · Dépôt
+        <a class="link" href="https://github.com/alexchep47-gif/NKC-VPN">GitHub</a>
+      </p>
+    </div>
+
+    <footer>
+      © 2026 NKC VPN — Tous droits réservés · Développé par NKC Team
+    </footer>
+  </div>
+
+  <script>
+    (async function () {
+      const verEl = document.getElementById('ver');
+      const dl = document.getElementById('download');
+      try {
+        const res = await fetch(
+          'https://api.github.com/repos/alexchep47-gif/NKC-VPN/releases/latest'
+        );
+        if (!res.ok) throw new Error('api');
+        const data = await res.json();
+        verEl.textContent = data.tag_name || data.name || 'latest';
+        const apk = (data.assets || []).find(function (a) {
+          return (a.name || '').toLowerCase().endsWith('.apk');
+        });
+        if (apk && apk.browser_download_url) {
+          dl.href = apk.browser_download_url;
+          dl.textContent = 'Télécharger ' + (apk.name || 'APK');
+        }
+      } catch (e) {
+        verEl.textContent = 'voir Releases';
+      }
+    })();
+  </script>
+</body>
+</html>
