@@ -6,9 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants.dart';
 import '../services/notification_service.dart';
 import '../services/update_service.dart';
-import 'home_tab.dart';
 import 'forfaits_tab.dart';
-import 'partage_tab.dart';
+import 'home_tab.dart';
+import 'settings_tab.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -46,8 +46,8 @@ class _MainShellState extends State<MainShell> {
       builder: (ctx) => AlertDialog(
         title: const Text('Mise à jour disponible'),
         content: Text(
-          'La version ${info.latestVersion} est disponible (tu utilises actuellement la ${info.currentVersion}).\n\n'
-          'Télécharge-la pour profiter des améliorations et des nouveautés.',
+          'La version ${info.latestVersion} est disponible '
+          '(actuelle : ${info.currentVersion}).',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Plus tard')),
@@ -56,7 +56,7 @@ class _MainShellState extends State<MainShell> {
               Navigator.pop(ctx);
               UpdateService().openUpdate(info);
             },
-            child: const Text('Mettre a jour'),
+            child: const Text('Mettre à jour'),
           ),
         ],
       ),
@@ -112,7 +112,7 @@ class _MainShellState extends State<MainShell> {
     final pages = [
       HomeTab(token: _token!),
       ForfaitsTab(token: _token!),
-      PartageTab(token: _token!),
+      SettingsTab(token: _token!),
     ];
 
     return Scaffold(
@@ -132,9 +132,9 @@ class _MainShellState extends State<MainShell> {
             label: 'Forfaits',
           ),
           NavigationDestination(
-            icon: Icon(Icons.share_outlined),
-            selectedIcon: Icon(Icons.share, color: kGreen),
-            label: 'Partage',
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings, color: kGreen),
+            label: 'Paramètres',
           ),
         ],
       ),
