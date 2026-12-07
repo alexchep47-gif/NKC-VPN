@@ -1,8 +1,6 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
@@ -62,15 +60,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     _loadUsers();
   }
 
-  Future<void> _shareCsv(String fileName, String text, String subject) async {
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$fileName');
-    await file.writeAsString(text, flush: true);
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'text/csv', name: fileName)],
-      subject: subject,
-      text: subject,
-    );
+  Future<void> _shareReport(String subject, String text) async {
+    await Share.share(text, subject: subject);
   }
 
   Future<void> _downloadStatsReport() async {
@@ -78,20 +69,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     setState(() => _exporting = true);
     try {
       final period = _statsTab == 0 ? 'Jour' : 'Semaine';
-      final stamp = DateTime.now()
-          .toIso8601String()
-          .replaceAll(':', '-')
-          .split('.')
-          .first;
-      final fileName = 'NKC-VPN-rapport-${period.toLowerCase()}-$stamp.csv';
-      await _shareCsv(
-        fileName,
-        _stats.toReportText(period: period),
-        'Rapport NKC VPN — $period',
-      );
+      final body = _stats.toReportText(period: period);
+      await _shareReport('Rapport NKC VPN — $period', body);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Rapport prêt : $fileName')),
+        SnackBar(content: Text('Rapport $period prêt à enregistrer / partager.')),
       );
     } catch (_) {
       if (!mounted) return;
@@ -108,20 +90,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     setState(() => _exporting = true);
     try {
       await AdminUserService.instance.load();
-      final stamp = DateTime.now()
-          .toIso8601String()
-          .replaceAll(':', '-')
-          .split('.')
-          .first;
-      final fileName = 'NKC-VPN-tokens-$stamp.csv';
-      await _shareCsv(
-        fileName,
-        AdminUserService.instance.tokensReportCsv(),
-        'Tokens NKC VPN',
-      );
+      final body = AdminUserService.instance.tokensReportCsv();
+      await _shareReport('Tokens NKC VPN', body);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Export tokens : $fileName')),
+        const SnackBar(content: Text('Liste des tokens prête à partager.')),
       );
     } catch (_) {
       if (!mounted) return;
@@ -188,7 +161,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
-                  value: selectedIndex,
+                  initialValue: selectedIndex,
                   decoration: const InputDecoration(
                     labelText: 'Forfait',
                     border: OutlineInputBorder(),
@@ -370,7 +343,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         FilledButton.icon(
           onPressed: _exporting ? null : _downloadStatsReport,
           icon: const Icon(Icons.download),
-          label: const Text('Télécharger le rapport'),
+          label: Text(
+            _statsTab == 0
+                ? 'Télécharger le rapport du jour'
+                : 'Télécharger le rapport de la semaine',
+          ),
         ),
       ],
     );
