@@ -45,11 +45,11 @@ class AdminStats {
     buf.writeln('Généré le: ${generatedAt.toIso8601String()}');
     buf.writeln('');
     buf.writeln('=== RÉSUMÉ ===');
-    buf.writeln('Utilisateurs actifs;${activeUsers}');
-    buf.writeln('Connexions estimées (jour);${totalUsersToday}');
-    buf.writeln('Connexions estimées (semaine);${totalUsersWeek}');
-    buf.writeln('Pic horaire;${peakHourLabel}');
-    buf.writeln('Utilisateurs au pic;${peakHourUsers}');
+    buf.writeln('Utilisateurs actifs;$activeUsers');
+    buf.writeln('Connexions estimées (jour);$totalUsersToday');
+    buf.writeln('Connexions estimées (semaine);$totalUsersWeek');
+    buf.writeln('Pic horaire;$peakHourLabel');
+    buf.writeln('Utilisateurs au pic;$peakHourUsers');
     buf.writeln('Go consommés (jour);${gbConsumedToday.toStringAsFixed(2)}');
     buf.writeln('Go consommés (semaine);${gbConsumedWeek.toStringAsFixed(2)}');
     buf.writeln('');
@@ -94,10 +94,11 @@ class AdminStatsService {
     final rnd = math.Random(now.day * 100 + now.hour);
 
     final hourly = List<int>.generate(24, (h) {
-      final base = 8 +
-          18 * math.sin((h - 6) / 24 * 2 * math.pi).clamp(0, 1) +
-          22 * math.exp(-math.pow(h - 13, 2) / 18) +
-          28 * math.exp(-math.pow(h - 20, 2) / 12);
+      final wave = math.sin((h - 6) / 24 * 2 * math.pi);
+      final waveClamped = wave < 0 ? 0.0 : (wave > 1 ? 1.0 : wave);
+      final peak1 = math.exp(-math.pow(h - 13, 2) / 18);
+      final peak2 = math.exp(-math.pow(h - 20, 2) / 12);
+      final base = 8 + 18 * waveClamped + 22 * peak1 + 28 * peak2;
       return (base + rnd.nextInt(6)).round().clamp(2, 80);
     });
 
