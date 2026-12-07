@@ -59,7 +59,6 @@ class AdminUserRecord {
 }
 
 /// Registre admin local (tokens, activation, révocation).
-/// Quand le serveur sera branché, ces opérations passeront par l'API.
 class AdminUserService {
   AdminUserService._();
   static final AdminUserService instance = AdminUserService._();
@@ -68,8 +67,11 @@ class AdminUserService {
 
   List<AdminUserRecord> _users = [];
 
-  List<AdminUserRecord> get users =>
-      List.unmodifiable(_users..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
+  List<AdminUserRecord> get users {
+    final copy = List<AdminUserRecord>.from(_users);
+    copy.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return List.unmodifiable(copy);
+  }
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -95,7 +97,6 @@ class AdminUserService {
     await p.setString(_key, encoded);
   }
 
-  /// Enregistre / met à jour le token de l'appareil courant.
   Future<void> ensureRegistered(String token) async {
     if (token.isEmpty) return;
     await load();
@@ -106,14 +107,12 @@ class AdminUserService {
   }
 
   AdminUserRecord? find(String token) {
-    try {
-      return _users.firstWhere((u) => u.token == token);
-    } catch (_) {
-      return null;
+    for (final u in _users) {
+      if (u.token == token) return u;
     }
+    return null;
   }
 
-  /// Révocation admin : le token ne peut plus activer de session.
   Future<bool> revokeToken(String token) async {
     await load();
     final u = find(token);
@@ -125,7 +124,6 @@ class AdminUserService {
     u.expiresAt = null;
     await _persist();
 
-    // Si c'est le token local, on coupe le forfait sur l'appareil.
     final p = await SharedPreferences.getInstance();
     final local = p.getString('nkc_token');
     if (local == token) {
@@ -139,7 +137,6 @@ class AdminUserService {
     return true;
   }
 
-  /// Réactive un token révoqué (sans forfait).
   Future<bool> unrevokeToken(String token) async {
     await load();
     final u = find(token);
@@ -154,7 +151,6 @@ class AdminUserService {
     return true;
   }
 
-  /// Activation forfait par admin (sans paiement).
   Future<bool> activatePlan({
     required String token,
     required String planName,
@@ -177,7 +173,6 @@ class AdminUserService {
     u.activatedByAdmin = true;
     await _persist();
 
-    // Applique sur l'appareil si c'est le token local.
     final p = await SharedPreferences.getInstance();
     final local = p.getString('nkc_token');
     if (local == token) {
@@ -197,7 +192,6 @@ class AdminUserService {
     return true;
   }
 
-  /// Export CSV de tous les tokens.
   String tokensReportCsv() {
     final buf = StringBuffer();
     buf.writeln(
