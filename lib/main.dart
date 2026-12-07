@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'constants.dart';
+import 'services/locale_controller.dart';
 import 'services/notification_service.dart';
 import 'services/settings_store.dart';
 import 'theme/theme_controller.dart';
@@ -102,28 +103,36 @@ class _NkcVpnAppState extends State<NkcVpnApp> {
   @override
   void initState() {
     super.initState();
-    ThemeController.instance.addListener(_onTheme);
+    ThemeController.instance.addListener(_rebuild);
+    LocaleController.instance.addListener(_rebuild);
   }
 
   @override
   void dispose() {
-    ThemeController.instance.removeListener(_onTheme);
+    ThemeController.instance.removeListener(_rebuild);
+    LocaleController.instance.removeListener(_rebuild);
     super.dispose();
   }
 
-  void _onTheme() {
+  void _rebuild() {
     if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
+    final lang = LocaleController.instance.language;
     return MaterialApp(
       title: 'NKC VPN',
       debugShowCheckedModeBanner: false,
       theme: _buildLightTheme(),
       darkTheme: _buildDarkTheme(),
       themeMode: ThemeController.instance.mode,
-      home: const MainShell(),
+      locale: Locale(lang),
+      home: const MainShell(key: ValueKey('shell')),
+      builder: (context, child) => KeyedSubtree(
+        key: ValueKey(lang),
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }
