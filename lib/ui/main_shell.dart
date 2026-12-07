@@ -96,7 +96,7 @@ class _MainShellState extends State<MainShell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Image.asset(
-                'assets/branding/nkc-vpn-logo-original.png',
+                kLogoAsset,
                 width: 128,
                 height: 128,
                 fit: BoxFit.contain,
