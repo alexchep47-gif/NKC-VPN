@@ -9,6 +9,13 @@ import '../constants.dart';
 import '../services/admin_stats_service.dart';
 import '../services/admin_user_service.dart';
 
+class _AdminPlan {
+  const _AdminPlan(this.name, this.gb, this.days);
+  final String name;
+  final double gb;
+  final int days;
+}
+
 class AdminDashboardPage extends StatefulWidget {
   const AdminDashboardPage({super.key});
 
@@ -19,23 +26,23 @@ class AdminDashboardPage extends StatefulWidget {
 class _AdminDashboardPageState extends State<AdminDashboardPage>
     with SingleTickerProviderStateMixin {
   late AdminStats _stats;
-  int _statsTab = 0; // 0 jour, 1 semaine
+  int _statsTab = 0;
   bool _exporting = false;
   late TabController _tabs;
   List<AdminUserRecord> _users = [];
 
-  static const _plans = <(String, double, int)>[
-    ('TEST 1 Go', 1, 1),
-    ('FLASH 1 Go', 1, 1),
-    ('FLASH 3 Go', 3, 3),
-    ('BEST SELLER 5 Go', 5, 3),
-    ('SEMAINE 5 Go', 5, 7),
-    ('SEMAINE + 10 Go', 10, 7),
-    ('NKC MOIS 15 Go', 15, 30),
-    ('NKC MOIS 30 Go', 30, 30),
-    ('NKC MOIS 60 Go', 60, 30),
-    ('NKC MOIS 100 Go', 100, 30),
-    ('NKC ILLIMITÉ', 150, 30),
+  static const _plans = <_AdminPlan>[
+    _AdminPlan('TEST 1 Go', 1, 1),
+    _AdminPlan('FLASH 1 Go', 1, 1),
+    _AdminPlan('FLASH 3 Go', 3, 3),
+    _AdminPlan('BEST SELLER 5 Go', 5, 3),
+    _AdminPlan('SEMAINE 5 Go', 5, 7),
+    _AdminPlan('SEMAINE + 10 Go', 10, 7),
+    _AdminPlan('NKC MOIS 15 Go', 15, 30),
+    _AdminPlan('NKC MOIS 30 Go', 30, 30),
+    _AdminPlan('NKC MOIS 60 Go', 60, 30),
+    _AdminPlan('NKC MOIS 100 Go', 100, 30),
+    _AdminPlan('NKC ILLIMITÉ', 150, 30),
   ];
 
   @override
@@ -136,9 +143,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Révoquer ce token ?'),
-        content: Text(
-          'Le token sera bloqué et le forfait coupé.\n\n${u.token}',
-        ),
+        content: Text('Le token sera bloqué et le forfait coupé.\n\n${u.token}'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -156,16 +161,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
     final done = await AdminUserService.instance.revokeToken(u.token);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(done ? 'Token révoqué.' : 'Token introuvable.'),
-      ),
+      SnackBar(content: Text(done ? 'Token révoqué.' : 'Token introuvable.')),
     );
     await _loadUsers();
   }
 
   Future<void> _activatePlanDialog({String? presetToken}) async {
     final tokenCtrl = TextEditingController(text: presetToken ?? '');
-    var selected = _plans[3]; // BEST SELLER by default
+    var selectedIndex = 3;
 
     final ok = await showDialog<bool>(
       context: context,
@@ -190,25 +193,24 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<(String, double, int)>(
-                  value: selected,
+                DropdownButtonFormField<int>(
+                  value: selectedIndex,
                   decoration: const InputDecoration(
                     labelText: 'Forfait',
                     border: OutlineInputBorder(),
                   ),
-                  items: _plans
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p,
-                          child: Text(
-                            '${p.$1} · ${p.$2.toStringAsFixed(0)} Go · ${p.$3} j',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
-                      .toList(),
+                  items: List.generate(_plans.length, (i) {
+                    final p = _plans[i];
+                    return DropdownMenuItem<int>(
+                      value: i,
+                      child: Text(
+                        '${p.name} · ${p.gb.toStringAsFixed(0)} Go · ${p.days} j',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  }),
                   onChanged: (v) {
-                    if (v != null) setLocal(() => selected = v);
+                    if (v != null) setLocal(() => selectedIndex = v);
                   },
                 ),
               ],
@@ -236,18 +238,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
       );
       return;
     }
+    final plan = _plans[selectedIndex];
     final done = await AdminUserService.instance.activatePlan(
       token: token,
-      planName: selected.$1,
-      gb: selected.$2,
-      days: selected.$3,
+      planName: plan.name,
+      gb: plan.gb,
+      days: plan.days,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           done
-              ? 'Forfait « ${selected.$1} » activé pour ce token.'
+              ? 'Forfait « ${plan.name} » activé pour ce token.'
               : 'Échec (token peut-être révoqué).',
         ),
       ),
@@ -264,10 +267,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
       appBar: AppBar(
         title: const Text('Admin NKC', style: TextStyle(fontWeight: FontWeight.w800)),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _refresh,
-          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _refresh),
         ],
         bottom: TabBar(
           controller: _tabs,
@@ -411,10 +411,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               Expanded(
                 child: Text(
                   '${_users.length} token(s)',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: titleColor,
-                  ),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
                 ),
               ),
               TextButton.icon(
@@ -473,14 +470,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
                             }
                             if (v == 'activate') {
                               await _activatePlanDialog(presetToken: u.token);
-                            }
-                            if (v == 'copy') {
-                              // ignore: use_build_context_synchronously
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Utilise Appuyer long pour copier'),
-                                ),
-                              );
                             }
                           },
                           itemBuilder: (_) => [
@@ -545,8 +534,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         ),
         const SizedBox(height: 16),
         Text(
-          'Les mots de passe admin sont fixes et ne s’affichent pas ici. '
-          'Seul un administrateur peut ouvrir cet écran.',
+          'Accès protégé par mot de passe administrateur uniquement.',
           style: TextStyle(fontSize: 12, color: isDark ? kMutedDark : kMuted),
         ),
       ],
