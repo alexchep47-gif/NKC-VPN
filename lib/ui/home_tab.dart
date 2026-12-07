@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
+import '../services/bandwidth_monitor.dart';
 import '../services/notification_service.dart';
 import '../services/vpn_service.dart';
 import 'bandwidth_wave.dart';
@@ -21,18 +25,32 @@ class _HomeTabState extends State<HomeTab> {
   double usedGb = 0;
   double totalGb = 0;
   String? expiresAt;
+  String? planName;
   bool hasActivePlan = false;
   bool _quotaNotified = false;
   bool _expiredNotified = false;
-  final double _dl = 12;
-  final double _ul = 4;
   final VpnService _vpnService = VpnService();
   bool _vpnActionInProgress = false;
+  Timer? _planPoll;
 
   @override
   void initState() {
     super.initState();
     _loadPlanState();
+    BandwidthMonitor.instance.addListener(_onBw);
+    _planPoll = Timer.periodic(const Duration(seconds: 4), (_) => _loadPlanState());
+  }
+
+  void _onBw() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _planPoll?.cancel();
+    BandwidthMonitor.instance.removeListener(_onBw);
+    if (connected) BandwidthMonitor.instance.stop();
+    super.dispose();
   }
 
   Future<void> _loadPlanState() async {
@@ -41,13 +59,19 @@ class _HomeTabState extends State<HomeTab> {
     final used = prefs.getDouble('nkc_used_gb') ?? 0;
     final total = prefs.getDouble('nkc_total_gb') ?? (remaining + used);
     final exp = prefs.getString('nkc_expires_at');
+    final name = prefs.getString('nkc_plan_name');
     final active = prefs.getBool('nkc_has_plan') ?? false;
+    final just = prefs.getBool('nkc_plan_just_activated') ?? false;
+    if (just) {
+      await prefs.setBool('nkc_plan_just_activated', false);
+    }
     if (!mounted) return;
     setState(() {
       remainingGb = remaining;
       usedGb = used;
       totalGb = total > 0 ? total : (remaining + used);
       expiresAt = exp;
+      planName = name;
       hasActivePlan = active;
     });
     await _evaluateQuotaNotifications();
@@ -83,18 +107,19 @@ class _HomeTabState extends State<HomeTab> {
 
     if (connected) {
       setState(() => connected = false);
+      BandwidthMonitor.instance.stop();
       await NkcNotifications.instance.showVpnStopped();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Déconnecté.')),
-      );
       return;
     }
 
     if (!hasActivePlan) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ton forfait est expiré ou absent. Choisis un forfait.'),
+        SnackBar(
+          content: Text(
+            S.isEn
+                ? 'No active plan. Choose a plan first.'
+                : 'Ton forfait est expiré ou absent. Choisis un forfait.',
+          ),
         ),
       );
       return;
@@ -104,6 +129,7 @@ class _HomeTabState extends State<HomeTab> {
       connected = true;
       _vpnActionInProgress = true;
     });
+    BandwidthMonitor.instance.start();
     await NkcNotifications.instance.showVpnStarted();
 
     try {
@@ -111,22 +137,12 @@ class _HomeTabState extends State<HomeTab> {
       if (!mounted) return;
       if (!permissionGranted) {
         setState(() => connected = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Sans VPN — navigation normale. Tu peux réessayer plus tard.',
-            ),
-          ),
-        );
+        BandwidthMonitor.instance.stop();
       }
     } catch (_) {
       if (mounted) {
         setState(() => connected = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Connexion échouée. Vérifie ton réseau, puis Réessayer.'),
-          ),
-        );
+        BandwidthMonitor.instance.stop();
       }
     } finally {
       if (mounted) setState(() => _vpnActionInProgress = false);
@@ -137,6 +153,7 @@ class _HomeTabState extends State<HomeTab> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final titleColor = isDark ? Colors.white : kNightBlue;
+    final bw = BandwidthMonitor.instance;
 
     return Scaffold(
       appBar: AppBar(
@@ -144,21 +161,12 @@ class _HomeTabState extends State<HomeTab> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image.asset(
-                kLogoAsset,
-                width: 36,
-                height: 36,
-                fit: BoxFit.cover,
-              ),
+              child: Image.asset(kLogoAsset, width: 36, height: 36, fit: BoxFit.cover),
             ),
             const SizedBox(width: 8),
             Text(
               'NKC VPN',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                color: titleColor,
-                fontSize: 20,
-              ),
+              style: TextStyle(fontWeight: FontWeight.w800, color: titleColor, fontSize: 20),
             ),
             const SizedBox(width: 10),
             _StatusPill(connected: connected),
@@ -175,28 +183,24 @@ class _HomeTabState extends State<HomeTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    hasActivePlan ? 'Go restants' : 'Aucun forfait actif',
-                    style: TextStyle(
-                      color: isDark ? kMutedDark : kMuted,
-                      fontSize: 13,
-                    ),
+                    hasActivePlan ? S.remainingGb : S.noPlan,
+                    style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                   ),
+                  if (hasActivePlan && planName != null) ...[
+                    const SizedBox(height: 4),
+                    Text(planName!, style: TextStyle(fontWeight: FontWeight.w600, color: titleColor)),
+                  ],
                   const SizedBox(height: 8),
                   Text(
                     hasActivePlan ? '${remainingGb.toStringAsFixed(1)} Go' : '—',
-                    style: TextStyle(
-                      fontSize: 34,
-                      fontWeight: FontWeight.w800,
-                      color: titleColor,
-                    ),
+                    style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: titleColor),
                   ),
                   if (hasActivePlan) ...[
                     const SizedBox(height: 12),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
                       child: LinearProgressIndicator(
-                        value: remainingGb /
-                            (remainingGb + usedGb).clamp(0.01, 999),
+                        value: remainingGb / (remainingGb + usedGb).clamp(0.01, 999),
                         minHeight: 8,
                         backgroundColor: Colors.grey.shade200,
                         color: kGreen,
@@ -204,11 +208,8 @@ class _HomeTabState extends State<HomeTab> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      expiresAt != null ? 'Expire le $expiresAt' : '',
-                      style: TextStyle(
-                        color: isDark ? kMutedDark : kMuted,
-                        fontSize: 13,
-                      ),
+                      expiresAt != null ? '${S.expiresOn} $expiresAt' : '',
+                      style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                     ),
                   ],
                 ],
@@ -217,9 +218,9 @@ class _HomeTabState extends State<HomeTab> {
           ),
           const SizedBox(height: 12),
           BandwidthWave(
-            active: connected,
-            downloadMbps: _dl,
-            uploadMbps: _ul,
+            active: connected && hasActivePlan,
+            downloadMbps: bw.downloadMbps,
+            uploadMbps: bw.uploadMbps,
           ),
           const SizedBox(height: 16),
           Card(
@@ -229,24 +230,9 @@ class _HomeTabState extends State<HomeTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    connected ? 'Connecté' : 'Déconnecté',
+                    connected ? S.connected : S.disconnected,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 17,
-                      color: titleColor,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    connected
-                        ? 'Serveur auto • débit en direct'
-                        : 'Appuie pour sécuriser ta connexion.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: isDark ? kMutedDark : kMuted,
-                      fontSize: 13,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: titleColor),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -254,17 +240,12 @@ class _HomeTabState extends State<HomeTab> {
                     child: FilledButton(
                       onPressed: _vpnActionInProgress ? null : _toggleVpn,
                       style: FilledButton.styleFrom(
-                        backgroundColor:
-                            connected ? Colors.red.shade600 : kNightBlue,
+                        backgroundColor: connected ? Colors.red.shade600 : kNightBlue,
                         minimumSize: const Size(double.infinity, 52),
                       ),
                       child: Text(
-                        connected ? 'DÉCONNECTER' : 'CONNECTER',
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
-                        ),
+                        connected ? S.disconnect : S.connect,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                       ),
                     ),
                   ),
@@ -273,52 +254,12 @@ class _HomeTabState extends State<HomeTab> {
             ),
           ),
           const SizedBox(height: 20),
-          Text(
-            'Mis en avant',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 17,
-              color: titleColor,
-            ),
-          ),
+          Text(S.featured, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: titleColor)),
           const SizedBox(height: 10),
           Card(
             child: ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              title: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'BEST SELLER 5 Go',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: titleColor,
-                      ),
-                    ),
-                  ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: kGreen.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Text(
-                      'BEST SELLER',
-                      style: TextStyle(
-                        color: kGreen,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              subtitle: Text(
-                '3 jours • 500 F',
-                style: TextStyle(color: isDark ? kMutedDark : kMuted),
-              ),
+              title: Text('BEST SELLER 5 Go', style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
+              subtitle: Text('3 ${S.isEn ? 'days' : 'jours'} • 500 F'),
               trailing: Icon(Icons.chevron_right, color: titleColor),
               onTap: () => showPlanConfirm(
                 context,
@@ -344,13 +285,11 @@ class _StatusPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: connected
-            ? kGreen.withValues(alpha: 0.15)
-            : Colors.grey.shade200,
+        color: connected ? kGreen.withValues(alpha: 0.15) : Colors.grey.shade200,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
-        connected ? 'Connecté' : 'Déconnecté',
+        connected ? S.connected : S.disconnected,
         style: TextStyle(
           color: connected ? kGreen : kMuted,
           fontSize: 12,
