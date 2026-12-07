@@ -46,7 +46,7 @@ jobs:
         run: flutter test
 
       - name: Build release APK (universal, Android 9+)
-        run: flutter build apk --release --build-name=2.4.1 --build-number=28
+        run: flutter build apk --release --build-name=2.5.0 --build-number=29
 
       - name: Verify and prepare APK
         run: |
@@ -56,8 +56,8 @@ jobs:
           unzip -t "$SRC"
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.4.1.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.4.1.apk)
+          cp "$SRC" dist/NKC-VPN-v2.5.0.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.5.0.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
@@ -66,8 +66,8 @@ jobs:
       - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.4.1
-          path: dist/NKC-VPN-v2.4.1.apk
+          name: NKC-VPN-v2.5.0
+          path: dist/NKC-VPN-v2.5.0.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -75,31 +75,32 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.4.1
-          name: NKC VPN v2.4.1
+          tag_name: v2.5.0
+          name: NKC VPN v2.5.0
           body: |
-            NKC VPN 2.4.1 — Android 9+
+            NKC VPN 2.5.0 — Android 9+
 
-            Build frais du 07/12/2026.
+            **Navigation**
+            Accueil | Forfaits | Paramètres (icônes Material, labels sous les icônes)
 
-            **Fonctionnalites**
-            - Grille officielle des forfaits (TEST, FLASH, SEMAINE, MOIS, ILLIMITE)
+            **Paramètres**
+            - COMPTE : Token (Copier), Historique recharges, Parrainer (5 = 1 Go + badge)
+            - CONNEXION : Partage ON/OFF, Haute performance, Compression
+            - APPARENCE : Mode sombre, Langue (Français / English)
+            - AIDE : Support, À propos NKC VPN
+
+            **Accueil**
+            - 1 action principale : CONNECTER
             - BEST SELLER 5 Go / 3 jours / 500 F mis en avant
-            - Demande d autorisation VPN au moment du Connecter
-            - Codes admin : CROISSANT et DECROISSANT
-            - Tableau de bord Admin (actifs, pics, recap jour/semaine)
-            - Courbes sinusoidales de bande passante
-            - Notifications : connexion, quota 50 %, forfait expire, mise a jour
-            - Mode sombre + mises a jour OTA (GitHub Releases)
-            - Logo NKC VPN + photo de profil
+            - Redondances retirées (partage, chaîne, compte déplacés)
 
             **Installation**
-            1. Telecharge `NKC-VPN-v2.4.1.apk` ci-dessous (fichier direct).
+            1. Télécharge `NKC-VPN-v2.5.0.apk` ci-dessous.
             2. Autorise les sources inconnues.
             3. Installe le `.apk`.
 
             Taille APK < 70 Mo. Compatible Android 9+.
-          files: dist/NKC-VPN-v2.4.1.apk
+          files: dist/NKC-VPN-v2.5.0.apk
           draft: false
           prerelease: false
           make_latest: true
