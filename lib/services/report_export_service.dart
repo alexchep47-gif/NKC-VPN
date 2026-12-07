@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -107,7 +106,6 @@ class ReportExportService {
       if (y > height - 80) break;
     }
 
-    // Filigrane
     final wm = TextPainter(
       text: const TextSpan(
         text: 'NKC VPN',
