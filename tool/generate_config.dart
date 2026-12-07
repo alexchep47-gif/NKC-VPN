@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 Future<void> main() async {
@@ -8,13 +9,16 @@ Future<void> main() async {
       final line = rawLine.trim();
       if (line.isEmpty || line.startsWith('#') || !line.contains('=')) continue;
       final separator = line.indexOf('=');
-      dotenv[line.substring(0, separator).trim()] = line.substring(separator + 1).trim();
+      dotenv[line.substring(0, separator).trim()] =
+          line.substring(separator + 1).trim();
     }
   }
 
   String value(String key, String placeholder) {
     final fromEnvironment = Platform.environment[key]?.trim();
-    if (fromEnvironment != null && fromEnvironment.isNotEmpty) return fromEnvironment;
+    if (fromEnvironment != null && fromEnvironment.isNotEmpty) {
+      return fromEnvironment;
+    }
     final fromDotenv = dotenv[key]?.trim();
     if (fromDotenv != null && fromDotenv.isNotEmpty) return fromDotenv;
     return placeholder;
@@ -38,4 +42,15 @@ const generatedConfigValues = <String, String>{
   await outputFile.parent.create(recursive: true);
   await outputFile.writeAsString(output);
   stdout.writeln('Configuration générée dans ${outputFile.path}.');
+
+  // Logo officiel NKC VPN (nouveau design Drive id 14DBavx3cWilfpujT3nET4V6Kq_xS-fL-)
+  // WebP optimisé 256×256 pour rester < 100 Ko.
+  const logoB64 =
+      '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';
+  final brandingDir = Directory('assets/branding');
+  await brandingDir.create(recursive: true);
+  final logoFile = File('assets/branding/nkc-vpn-logo-original.webp');
+  await logoFile.writeAsBytes(base64Decode(logoB64));
+  // Alias PNG path still used by older code paths: write same bytes with .png name only if missing PNG needed — use webp exclusively.
+  stdout.writeln('Logo NKC écrit dans ${logoFile.path} (${await logoFile.length()} octets).');
 }
