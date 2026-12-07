@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
-import 'account_page.dart';
 import 'plan_confirm.dart';
 
 class ForfaitsTab extends StatefulWidget {
@@ -28,9 +27,18 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
     final content = await rootBundle.loadString('assets/prices.json');
     final data = jsonDecode(content) as Map<String, dynamic>;
     final rawPlans = data['plans'] as List<dynamic>? ?? const [];
-    return rawPlans
+    final plans = rawPlans
         .map((item) => _PricePlan.fromJson(item as Map<String, dynamic>))
-        .toList(growable: false);
+        .toList();
+    // BEST SELLER en premier (Von Restorff / Hick)
+    plans.sort((a, b) {
+      final aBest = (a.badge ?? '').toUpperCase().contains('BEST');
+      final bBest = (b.badge ?? '').toUpperCase().contains('BEST');
+      if (aBest && !bBest) return -1;
+      if (!aBest && bBest) return 1;
+      return 0;
+    });
+    return plans;
   }
 
   void _retry() {
@@ -48,14 +56,6 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
           'Forfaits',
           style: TextStyle(fontWeight: FontWeight.w800, color: titleColor),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.person_outline),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => AccountPage(token: widget.token)),
-            ),
-          ),
-        ],
       ),
       body: FutureBuilder<List<_PricePlan>>(
         future: _plansFuture,
@@ -91,8 +91,11 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
             itemCount: plans.length,
             itemBuilder: (context, i) {
               final plan = plans[i];
+              final isBest =
+                  (plan.badge ?? '').toUpperCase().contains('BEST');
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
+                elevation: isBest ? 4 : 2,
                 child: ListTile(
                   title: Row(
                     children: [
@@ -178,7 +181,8 @@ class _PricePlan {
 
   String get durationLabel => days == 1 ? '1 jour' : '$days jours';
 
-  String get gbLabel => gb == gb.roundToDouble() ? '${gb.toInt()} Go' : '$gb Go';
+  String get gbLabel =>
+      gb == gb.roundToDouble() ? '${gb.toInt()} Go' : '$gb Go';
 
   String get priceLabel {
     if (priceFcfa == 0) return 'Gratuit';
