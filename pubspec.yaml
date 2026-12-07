@@ -21,7 +21,6 @@ dependencies:
   flutter_local_notifications: ^18.0.1
   package_info_plus: ^8.1.2
   http: ^1.2.2
-  pdf: ^3.11.1
 
 dev_dependencies:
   flutter_test:
