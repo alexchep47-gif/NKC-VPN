@@ -28,7 +28,7 @@ class _AboutPageState extends State<AboutPage> {
       final info = await PackageInfo.fromPlatform();
       if (mounted) setState(() => _version = info.version);
     } catch (_) {
-      if (mounted) setState(() => _version = '2.5.0');
+      if (mounted) setState(() => _version = '2.5.1');
     }
   }
 
@@ -93,7 +93,7 @@ class _AboutPageState extends State<AboutPage> {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(20),
               child: Image.asset(
-                'assets/branding/nkc-vpn-logo-original.png',
+                kLogoAsset,
                 width: 96,
                 height: 96,
                 fit: BoxFit.cover,
@@ -140,7 +140,7 @@ class _AboutPageState extends State<AboutPage> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.description_outlined, color: kGreen),
-                  title: const Text('Conditions d\'utilisation'),
+                  title: const Text("Conditions d'utilisation"),
                   trailing: const Icon(Icons.open_in_new, size: 18),
                   onTap: () => _openUrl('https://github.com/alexchep47-gif/NKC-VPN'),
                 ),
