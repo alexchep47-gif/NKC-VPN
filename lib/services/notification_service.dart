@@ -12,7 +12,7 @@ class NkcNotifications {
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'nkc_vpn_status',
     'NKC VPN',
-    description: 'Statut connexion, quota, forfait et mises a jour',
+    description: 'Connexion, quota, forfait et mises à jour',
     importance: Importance.high,
   );
 
@@ -45,7 +45,7 @@ class NkcNotifications {
           android: AndroidNotificationDetails(
             'nkc_vpn_status',
             'NKC VPN',
-            channelDescription: 'Statut connexion, quota, forfait et mises a jour',
+            channelDescription: 'Connexion, quota, forfait et mises à jour',
             importance: Importance.high,
             priority: Priority.high,
             icon: '@mipmap/ic_launcher',
@@ -57,31 +57,31 @@ class NkcNotifications {
 
   Future<void> showVpnStarted() => _show(
         1,
-        'NKC VPN connecte',
-        'La connexion VPN est active. Profite de ton forfait en toute securite.',
+        'NKC VPN est connecté',
+        'Ta connexion est protégée. Profite de ton forfait.',
       );
 
   Future<void> showVpnStopped() => _show(
         2,
-        'NKC VPN deconnecte',
-        'La connexion VPN a ete arretee.',
+        'NKC VPN est déconnecté',
+        'La connexion a été arrêtée.',
       );
 
   Future<void> showQuotaHalf() => _show(
         3,
-        'Quota a 50 %',
+        'La moitié de ton forfait est utilisée',
         'Tu as utilise la moitie de ton forfait. Pense a recharger bientot.',
       );
 
   Future<void> showPlanExpired() => _show(
         4,
-        'Forfait expire',
-        'Ton forfait NKC VPN a expire. Recharge pour continuer a naviguer.',
+        'Forfait expiré',
+        'Ton forfait NKC VPN est expiré. Recharge pour continuer.',
       );
 
   Future<void> showUpdateAvailable(String version) => _show(
         5,
-        'Mise a jour disponible',
-        'NKC VPN $version est pret. Ouvre Compte > Verifier les mises a jour.',
+        'Mise à jour disponible',
+        'NKC VPN $version est prêt. Ouvre Compte pour la télécharger.',
       );
 }

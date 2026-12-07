@@ -44,10 +44,10 @@ class _MainShellState extends State<MainShell> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Mise a jour disponible'),
+        title: const Text('Mise à jour disponible'),
         content: Text(
-          'Version ${info.latestVersion} disponible (actuelle : ${info.currentVersion}).\n\n'
-          'Telecharge la nouvelle APK pour profiter des correctifs et nouveautes.',
+          'La version ${info.latestVersion} est disponible (tu utilises actuellement la ${info.currentVersion}).\n\n'
+          'Télécharge-la pour profiter des améliorations et des nouveautés.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Plus tard')),

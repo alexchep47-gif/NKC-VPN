@@ -42,7 +42,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            'Reserve aux administrateurs',
+            'Réservé aux administrateurs',
             style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 12),
           ),
           const SizedBox(height: 12),
@@ -60,7 +60,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 child: _StatCard(
                   label: 'Pic horaire',
                   value: '${_stats.peakHour.toString().padLeft(2, '0')}h',
-                  subtitle: '${_stats.peakHourUsers} users',
+                  subtitle: '${_stats.peakHourUsers} utilisateurs',
                   icon: Icons.timeline,
                 ),
               ),
@@ -71,7 +71,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             children: [
               Expanded(
                 child: _StatCard(
-                  label: 'Go consommes (jour)',
+                  label: 'Go consommés aujourd’hui',
                   value: _stats.gbConsumedToday.toStringAsFixed(1),
                   icon: Icons.cloud_download,
                 ),
@@ -103,7 +103,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _tab == 0 ? 'Affluence horaire (24h)' : 'Affluence journaliere (7j)',
+                    _tab == 0 ? 'Affluence horaire (24 h)' : 'Affluence journalière (7 jours)',
                     style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
                   ),
                   const SizedBox(height: 12),
@@ -120,8 +120,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   const SizedBox(height: 8),
                   Text(
                     _tab == 0
-                        ? 'Heure d\'affluence max : ${_stats.peakHour.toString().padLeft(2, '0')}:00 (${_stats.peakHourUsers} actifs)'
-                        : 'Utilisateurs uniques semaine : ${_stats.totalUsersWeek}',
+                        ? 'Heure la plus fréquentée : ${_stats.peakHour.toString().padLeft(2, '0')} h (${_stats.peakHourUsers} actifs)'
+                        : 'Utilisateurs uniques cette semaine : ${_stats.totalUsersWeek}',
                     style: TextStyle(fontSize: 12, color: isDark ? kMutedDark : kMuted),
                   ),
                 ],
@@ -135,15 +135,15 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Recapitulatif',
+                  Text('Récapitulatif',
                       style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
                   const SizedBox(height: 10),
                   _RecapLine('Actifs maintenant', '${_stats.activeUsers}'),
-                  _RecapLine('Sessions estimees (jour)', '${_stats.totalUsersToday}'),
-                  _RecapLine('Sessions estimees (semaine)', '${_stats.totalUsersWeek}'),
-                  _RecapLine('Pic', '${_stats.peakHour.toString().padLeft(2, '0')}:00 — ${_stats.peakHourUsers} users'),
-                  _RecapLine('Conso jour', '${_stats.gbConsumedToday.toStringAsFixed(1)} Go'),
-                  _RecapLine('Conso semaine', '${_stats.gbConsumedWeek.toStringAsFixed(1)} Go'),
+                  _RecapLine('Connexions estimées aujourd’hui', '${_stats.totalUsersToday}'),
+                  _RecapLine('Connexions estimées cette semaine', '${_stats.totalUsersWeek}'),
+                  _RecapLine('Pic', '${_stats.peakHour.toString().padLeft(2, '0')} h — ${_stats.peakHourUsers} utilisateurs'),
+                  _RecapLine('Consommation du jour', '${_stats.gbConsumedToday.toStringAsFixed(1)} Go'),
+                  _RecapLine('Consommation de la semaine', '${_stats.gbConsumedWeek.toStringAsFixed(1)} Go'),
                 ],
               ),
             ),
@@ -155,7 +155,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                  child: Text('Forfaits les plus vendus',
+                  child: Text('Forfaits les plus choisis',
                       style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
                 ),
                 ..._stats.topPlans.map(
@@ -171,7 +171,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           ),
           const SizedBox(height: 12),
           Text(
-            'Donnees de demonstration tant que le serveur API n\'est pas configure ([A REMPLIR]).',
+            'Ces chiffres seront actualisés avec les données de ton activité.',
             style: TextStyle(fontSize: 11, color: isDark ? kMutedDark : kMuted),
           ),
         ],

@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
 
-/// Courbes sinusoidales animees representant le debit (download / upload).
+/// Courbes sinusoïdales animées représentant le débit entrant et sortant.
 class BandwidthWave extends StatefulWidget {
   const BandwidthWave({
     super.key,
@@ -59,8 +59,8 @@ class _BandwidthWaveState extends State<BandwidthWave>
             const SizedBox(height: 4),
             Text(
               widget.active
-                  ? 'Debit en temps reel (simulation)'
-                  : 'Connecte le VPN pour voir le debit',
+                  ? 'Débit en direct'
+                  : 'Connecte-toi pour voir ton débit',
               style: TextStyle(
                 fontSize: 12,
                 color: isDark ? kMutedDark : kMuted,

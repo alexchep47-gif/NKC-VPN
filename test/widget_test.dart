@@ -20,5 +20,7 @@ void main() {
 
     expect(find.text('NKC VPN'), findsWidgets);
     expect(find.text('Accueil'), findsOneWidget);
+    expect(find.text('Déconnecté'), findsWidgets);
+    expect(find.textContaining('simulation'), findsNothing);
   });
 }

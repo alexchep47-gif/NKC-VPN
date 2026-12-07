@@ -60,7 +60,7 @@ void showPlanConfirm(
                   ],
                 ),
                 const SizedBox(height: 20),
-                const Text('Continuer vers WhatsApp', style: TextStyle(fontWeight: FontWeight.w600)),
+                const Text('Envoyer la demande sur WhatsApp', style: TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -77,7 +77,8 @@ void showPlanConfirm(
                               'Prix : $price\n'
                               'Réseau : $network\n'
                               'Appareil : Android\n'
-                              'Date : $date';
+                              'Date : $date\n'
+                              'J’ai effectué le paiement et je joins ma capture. Merci d’activer mon forfait.';
                           Navigator.pop(ctx);
                           openWhatsApp(kAdmin1, text: msg);
                         },
@@ -98,7 +99,8 @@ void showPlanConfirm(
                               'Prix : $price\n'
                               'Réseau : $network\n'
                               'Appareil : Android\n'
-                              'Date : $date';
+                              'Date : $date\n'
+                              'J’ai effectué le paiement et je joins ma capture. Merci d’activer mon forfait.';
                           Navigator.pop(ctx);
                           openWhatsApp(kAdmin2, text: msg);
                         },

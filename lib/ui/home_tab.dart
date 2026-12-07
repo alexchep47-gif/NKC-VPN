@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
@@ -79,35 +77,29 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
-  void _jitterBandwidth() {
-    final r = math.Random();
-    setState(() {
-      _dl = 8 + r.nextDouble() * 20;
-      _ul = 2 + r.nextDouble() * 8;
-    });
-  }
-
   Future<void> _toggleVpn() async {
-    final next = !connected;
-    setState(() => connected = next);
-    if (next) {
-      _jitterBandwidth();
-      await NkcNotifications.instance.showVpnStarted();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Connexion reelle : serveur non configure ([A REMPLIR]). Mode simulation.',
-          ),
-        ),
-      );
-    } else {
+    if (connected) {
+      setState(() => connected = false);
       await NkcNotifications.instance.showVpnStopped();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Deconnecte.')),
+        const SnackBar(content: Text('Tu es déconnecté.')),
       );
+      return;
     }
+
+    if (!hasActivePlan) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choisis un forfait pour démarrer.')),
+      );
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Ton accès n’est pas encore disponible. Contacte NKC VPN.'),
+      ),
+    );
   }
 
   @override
@@ -210,7 +202,7 @@ class _HomeTabState extends State<HomeTab> {
             width: double.infinity,
             child: OutlinedButton.icon(
               onPressed: () => Share.share(
-                'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h. Mon code : ${widget.token}. Chaine : $kChannel',
+                'Salut ! Teste NKC VPN avec 1 Go offert pendant 24 h. Mon code : ${widget.token}. Chaîne NKC VPN : $kChannel',
               ),
               icon: const Icon(Icons.share),
               label: const Text('Partager ma connexion'),
@@ -227,7 +219,7 @@ class _HomeTabState extends State<HomeTab> {
             child: OutlinedButton.icon(
               onPressed: openChannel,
               icon: const Icon(Icons.campaign_outlined),
-              label: const Text('Rejoindre la chaine NKC VPN'),
+              label: const Text('Rejoindre la chaîne NKC VPN'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: kGreen,
                 side: const BorderSide(color: kGreen),
@@ -275,7 +267,7 @@ class _HomeTabState extends State<HomeTab> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        connected ? 'Connecte' : 'Deconnecte',
+                        connected ? 'Connecté' : 'Déconnecté',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 16,
@@ -287,8 +279,8 @@ class _HomeTabState extends State<HomeTab> {
                   const SizedBox(height: 8),
                   Text(
                     connected
-                        ? 'Serveur Auto • Courbes de debit actives'
-                        : 'Le VPN n\'est pas connecte : connecte-le pour le partage et le debit.',
+                        ? 'Serveur automatique • Débit en direct'
+                        : 'Connecte-toi pour activer le partage et voir ton débit.',
                     style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                   ),
                   const SizedBox(height: 16),
@@ -299,7 +291,7 @@ class _HomeTabState extends State<HomeTab> {
                       style: FilledButton.styleFrom(
                         backgroundColor: connected ? Colors.red.shade600 : kGreen,
                       ),
-                      child: Text(connected ? 'ARRETER' : 'DEMARRER'),
+                      child: Text(connected ? 'ARRÊTER' : 'DÉMARRER'),
                     ),
                   ),
                 ],
@@ -325,7 +317,7 @@ class _StatusPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
-        connected ? 'Connecte' : 'Deconnecte',
+        connected ? 'Connecté' : 'Déconnecté',
         style: TextStyle(
           color: connected ? kGreen : kMuted,
           fontSize: 12,

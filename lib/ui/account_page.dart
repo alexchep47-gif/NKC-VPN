@@ -26,29 +26,29 @@ class _AccountPageState extends State<AccountPage> {
     setState(() => _checkingUpdate = false);
     if (info == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Impossible de verifier les mises a jour pour le moment.')),
+          const SnackBar(content: Text('Impossible de vérifier les mises à jour pour le moment.')),
       );
       return;
     }
     if (!info.isNewer) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tu as deja la derniere version (${info.currentVersion}).')),
+          SnackBar(content: Text('Tu as déjà la dernière version (${info.currentVersion}).')),
       );
       return;
     }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Mise a jour disponible'),
-        content: Text('Version ${info.latestVersion} disponible.'),
+        title: const Text('Mise à jour disponible'),
+        content: Text('La version ${info.latestVersion} est disponible.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Plus tard')),
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
               UpdateService().openUpdate(info);
             },
-            child: const Text('Telecharger'),
+            child: const Text('Télécharger'),
           ),
         ],
       ),
@@ -65,7 +65,7 @@ class _AccountPageState extends State<AccountPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Reserve aux 2 administrateurs NKC. Entre ton code secret.',
+              'Réservé aux deux administrateurs NKC. Entre ton code secret.',
             ),
             const SizedBox(height: 12),
             TextField(
@@ -83,7 +83,7 @@ class _AccountPageState extends State<AccountPage> {
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Entrer'),
+            child: const Text('Continuer'),
           ),
         ],
       ),
@@ -91,7 +91,7 @@ class _AccountPageState extends State<AccountPage> {
     if (ok != true || !mounted) return;
     if (!AdminStatsService.isAdminCode(controller.text)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Acces refuse. Reserves aux administrateurs.')),
+        const SnackBar(content: Text('Accès refusé. Cette zone est réservée aux administrateurs.')),
       );
       return;
     }
@@ -147,7 +147,7 @@ class _AccountPageState extends State<AccountPage> {
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: widget.token));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Token copie')),
+                            const SnackBar(content: Text('Token copié')),
                           );
                         },
                       ),
@@ -166,7 +166,7 @@ class _AccountPageState extends State<AccountPage> {
                   title: const Text('Mode sombre'),
                   subtitle: Text(
                     mode == ThemeMode.system
-                        ? 'Systeme'
+                        ? 'Automatique'
                         : (mode == ThemeMode.dark ? 'Sombre' : 'Clair'),
                   ),
                   value: mode == ThemeMode.dark ||
@@ -179,8 +179,8 @@ class _AccountPageState extends State<AccountPage> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.system_update, color: kGreen),
-                  title: const Text('Verifier les mises a jour'),
-                  subtitle: const Text('Mises a jour style OTA (GitHub Releases)'),
+                  title: const Text('Vérifier les mises à jour'),
+                  subtitle: const Text('Recevoir les nouvelles versions'),
                   trailing: _checkingUpdate
                       ? const SizedBox(
                           width: 20,
@@ -203,7 +203,7 @@ class _AccountPageState extends State<AccountPage> {
           const SizedBox(height: 8),
           ListTile(
             leading: const Icon(Icons.campaign_outlined, color: kGreen),
-            title: const Text('Rejoindre la chaine'),
+            title: const Text('Rejoindre la chaîne'),
             onTap: openChannel,
           ),
           ListTile(
@@ -221,10 +221,10 @@ class _AccountPageState extends State<AccountPage> {
           ListTile(
             leading: const Icon(Icons.people_outline, color: kGreen),
             title: const Text('Parrainer un ami'),
-            subtitle: const Text('Ramene 5 amis payants → 1 Go offert (1 fois / appareil)'),
+            subtitle: const Text('Ramène 5 amis qui paient : 1 Go offert, une seule fois'),
             onTap: () {
               Share.share(
-                'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h pour tester. Mon code : ${widget.token}. Mets mon code quand tu t\'inscris. Chaine NKC VPN : $kChannel',
+                'Salut ! Teste NKC VPN avec 1 Go offert pendant 24 h. Mon code : ${widget.token}. Utilise-le lors de ton inscription. Chaîne NKC VPN : $kChannel',
               );
             },
           ),
@@ -232,7 +232,7 @@ class _AccountPageState extends State<AccountPage> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
-              'Historique des recharges et statut parrainage seront synchronises avec le serveur (a configurer).',
+              'Ton historique et tes parrainages apparaîtront ici après leur activation.',
               style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
             ),
           ),
