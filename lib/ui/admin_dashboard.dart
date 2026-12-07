@@ -1,11 +1,9 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
-import '../services/admin_stats_service.dart';
+import '../l10n/app_strings.dart';
 import '../services/admin_user_service.dart';
+import '../services/report_export_service.dart';
 
 class _AdminPlan {
   const _AdminPlan(this.name, this.gb, this.days);
@@ -22,9 +20,7 @@ class AdminDashboardPage extends StatefulWidget {
 }
 
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
-  late AdminStats _stats;
-  int _section = 0; // 0 stats, 1 tokens, 2 actions
-  int _statsTab = 0;
+  int _section = 0;
   bool _exporting = false;
   List<AdminUserRecord> _users = const [];
 
@@ -42,10 +38,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     _AdminPlan('NKC ILLIMITÉ', 150, 30),
   ];
 
+  /// Valeurs de bande passante sélectionnables (Mb/s). null = illimitée.
+  static const _bwChoices = <double?>[null, 1, 2, 5, 10, 20, 50, 100];
+
   @override
   void initState() {
     super.initState();
-    _stats = AdminStatsService().snapshot();
     _loadUsers();
   }
 
@@ -55,51 +53,35 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     setState(() => _users = AdminUserService.instance.users);
   }
 
-  void _refresh() {
-    setState(() => _stats = AdminStatsService().snapshot());
-    _loadUsers();
+  String _realReportBody() {
+    final active = _users.where((u) => u.isActive).length;
+    final revoked = _users.where((u) => u.revoked).length;
+    final buf = StringBuffer();
+    buf.writeln('NKC VPN — Rapport administrateur (données réelles locales)');
+    buf.writeln('Généré: ${DateTime.now().toIso8601String()}');
+    buf.writeln('Tokens enregistrés: ${_users.length}');
+    buf.writeln('Actifs: $active');
+    buf.writeln('Révoqués: $revoked');
+    buf.writeln('');
+    buf.writeln(AdminUserService.instance.tokensReportCsv());
+    return buf.toString();
   }
 
-  Future<void> _shareReport(String subject, String text) async {
-    await Share.share(text, subject: subject);
-  }
-
-  Future<void> _downloadStatsReport() async {
+  Future<void> _export({required bool asPdf}) async {
     if (_exporting) return;
     setState(() => _exporting = true);
     try {
-      final period = _statsTab == 0 ? 'Jour' : 'Semaine';
-      final body = _stats.toReportText(period: period);
-      await _shareReport('Rapport NKC VPN — $period', body);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Rapport $period prêt à enregistrer / partager.')),
-      );
+      final body = _realReportBody();
+      const title = 'Rapport NKC VPN';
+      if (asPdf) {
+        await ReportExportService.instance.sharePdf(title: title, body: body);
+      } else {
+        await ReportExportService.instance.shareImage(title: title, body: body);
+      }
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Export impossible. Réessaie.')),
-      );
-    } finally {
-      if (mounted) setState(() => _exporting = false);
-    }
-  }
-
-  Future<void> _downloadTokensReport() async {
-    if (_exporting) return;
-    setState(() => _exporting = true);
-    try {
-      await AdminUserService.instance.load();
-      final body = AdminUserService.instance.tokensReportCsv();
-      await _shareReport('Tokens NKC VPN', body);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Liste des tokens prête à partager.')),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Export tokens impossible.')),
+        const SnackBar(content: Text('Export impossible.')),
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -111,11 +93,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Révoquer ce token ?'),
-        content: Text('Le token sera bloqué et le forfait coupé.\n\n${u.token}'),
+        content: Text('Le token sera bloqué.\n\n${u.token}'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Annuler'),
+            child: Text(S.cancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red.shade600),
@@ -126,17 +108,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       ),
     );
     if (ok != true) return;
-    final done = await AdminUserService.instance.revokeToken(u.token);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(done ? 'Token révoqué.' : 'Token introuvable.')),
-    );
+    await AdminUserService.instance.revokeToken(u.token);
     await _loadUsers();
   }
 
   Future<void> _activatePlanDialog({String? presetToken}) async {
     final tokenCtrl = TextEditingController(text: presetToken ?? '');
     var selectedIndex = 3;
+    double? bandwidthMbps;
 
     final ok = await showDialog<bool>(
       context: context,
@@ -147,11 +126,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'Activation admin sans paiement.',
-                  style: TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 12),
                 TextField(
                   controller: tokenCtrl,
                   decoration: const InputDecoration(
@@ -168,10 +142,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   ),
                   items: List.generate(_plans.length, (i) {
                     final p = _plans[i];
-                    return DropdownMenuItem<int>(
+                    return DropdownMenuItem(
                       value: i,
                       child: Text(
-                        '${p.name} · ${p.gb.toStringAsFixed(0)} Go · ${p.days} j',
+                        '${p.name} · ${p.gb.toStringAsFixed(0)} Go',
                         overflow: TextOverflow.ellipsis,
                       ),
                     );
@@ -180,13 +154,34 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     if (v != null) setLocal(() => selectedIndex = v);
                   },
                 ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<double?>(
+                  initialValue: bandwidthMbps,
+                  decoration: InputDecoration(
+                    labelText: S.bandwidthLimit,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: _bwChoices
+                      .map(
+                        (b) => DropdownMenuItem<double?>(
+                          value: b,
+                          child: Text(
+                            b == null
+                                ? S.unlimitedBw
+                                : '${b.toStringAsFixed(0)} Mb/s',
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) => setLocal(() => bandwidthMbps = v),
+                ),
               ],
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Annuler'),
+              child: Text(S.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
@@ -198,27 +193,22 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     );
     if (ok != true) return;
     final token = tokenCtrl.text.trim();
-    if (token.isEmpty) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Token requis.')),
-      );
-      return;
-    }
+    if (token.isEmpty) return;
     final plan = _plans[selectedIndex];
     final done = await AdminUserService.instance.activatePlan(
       token: token,
       planName: plan.name,
       gb: plan.gb,
       days: plan.days,
+      bandwidthMbps: bandwidthMbps,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           done
-              ? 'Forfait « ${plan.name} » activé.'
-              : 'Échec (token peut-être révoqué).',
+              ? 'Forfait « ${plan.name} » activé${bandwidthMbps == null ? '' : ' · ${bandwidthMbps!.toStringAsFixed(0)} Mb/s'}.'
+              : 'Échec activation.',
         ),
       ),
     );
@@ -229,12 +219,13 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final titleColor = isDark ? Colors.white : kNightBlue;
+    final active = _users.where((u) => u.isActive).length;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Admin NKC', style: TextStyle(fontWeight: FontWeight.w800)),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _refresh),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadUsers),
         ],
       ),
       body: Column(
@@ -253,103 +244,57 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           ),
           Expanded(
             child: _section == 0
-                ? _buildStats(isDark, titleColor)
+                ? ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Text(
+                        S.noServerData,
+                        style: TextStyle(
+                          color: isDark ? kMutedDark : kMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Tokens locaux',
+                              value: '${_users.length}',
+                              icon: Icons.vpn_key,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Actifs',
+                              value: '$active',
+                              icon: Icons.people,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: _exporting ? null : () => _export(asPdf: true),
+                        icon: const Icon(Icons.picture_as_pdf),
+                        label: Text(S.downloadPdf),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed:
+                            _exporting ? null : () => _export(asPdf: false),
+                        icon: const Icon(Icons.image),
+                        label: Text(S.downloadImage),
+                      ),
+                    ],
+                  )
                 : _section == 1
                     ? _buildTokens(isDark, titleColor)
-                    : _buildActions(isDark, titleColor),
+                    : _buildActions(titleColor),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildStats(bool isDark, Color titleColor) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text(
-          'Réservé aux administrateurs',
-          style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 12),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _StatCard(
-                label: 'Utilisateurs actifs',
-                value: '${_stats.activeUsers}',
-                icon: Icons.people,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _StatCard(
-                label: 'Pic horaire',
-                value: '${_stats.peakHour.toString().padLeft(2, '0')}h',
-                subtitle: '${_stats.peakHourUsers} utilisateurs',
-                icon: Icons.timeline,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _StatCard(
-                label: 'Go du jour',
-                value: _stats.gbConsumedToday.toStringAsFixed(1),
-                icon: Icons.cloud_download,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _StatCard(
-                label: 'Go semaine',
-                value: _stats.gbConsumedWeek.toStringAsFixed(0),
-                icon: Icons.calendar_view_week,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        SegmentedButton<int>(
-          segments: const [
-            ButtonSegment(value: 0, label: Text('Jour')),
-            ButtonSegment(value: 1, label: Text('Semaine')),
-          ],
-          selected: {_statsTab},
-          onSelectionChanged: (s) => setState(() => _statsTab = s.first),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: SizedBox(
-              height: 140,
-              width: double.infinity,
-              child: CustomPaint(
-                painter: _BarPainter(
-                  values: _statsTab == 0
-                      ? _stats.hourlyActive
-                      : _stats.dailyActive,
-                  color: kGreen,
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: _exporting ? null : _downloadStatsReport,
-          icon: const Icon(Icons.download),
-          label: Text(
-            _statsTab == 0
-                ? 'Télécharger le rapport du jour'
-                : 'Télécharger le rapport de la semaine',
-          ),
-        ),
-      ],
     );
   }
 
@@ -358,28 +303,16 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '${_users.length} token(s)',
-                  style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _exporting ? null : _downloadTokensReport,
-                icon: const Icon(Icons.download, size: 18),
-                label: const Text('CSV'),
-              ),
-            ],
+          child: Text(
+            '${_users.length} token(s)',
+            style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
           ),
         ),
         Expanded(
           child: _users.isEmpty
               ? Center(
                   child: Text(
-                    'Aucun token enregistré.\nOuvre l’app une fois pour en créer.',
-                    textAlign: TextAlign.center,
+                    'Aucun token local.',
                     style: TextStyle(color: isDark ? kMutedDark : kMuted),
                   ),
                 )
@@ -389,6 +322,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (context, i) {
                     final u = _users[i];
+                    final bw = u.bandwidthMbps == null
+                        ? S.unlimitedBw
+                        : '${u.bandwidthMbps!.toStringAsFixed(0)} Mb/s';
                     return Card(
                       child: ListTile(
                         title: Text(
@@ -402,7 +338,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           u.revoked
                               ? 'RÉVOQUÉ'
                               : (u.isActive
-                                  ? '${u.planName ?? 'Forfait'} · actif'
+                                  ? '${u.planName ?? 'Forfait'} · $bw'
                                   : (u.planName ?? 'Sans forfait')),
                           style: TextStyle(
                             color: u.revoked
@@ -436,7 +372,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                             if (u.revoked)
                               const PopupMenuItem(
                                 value: 'unrevoke',
-                                child: Text('Lever la révocation'),
+                                child: Text('Lever révocation'),
                               ),
                           ],
                         ),
@@ -449,7 +385,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     );
   }
 
-  Widget _buildActions(bool isDark, Color titleColor) {
+  Widget _buildActions(Color titleColor) {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -464,21 +400,21 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               ListTile(
                 leading: const Icon(Icons.verified, color: kGreen),
                 title: const Text('Activer un forfait'),
-                subtitle: const Text('Sans paiement — par token'),
+                subtitle: Text(S.bandwidthLimit),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _activatePlanDialog(),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.download, color: kGreen),
-                title: const Text('Télécharger rapport stats'),
-                onTap: _downloadStatsReport,
+                leading: const Icon(Icons.picture_as_pdf, color: kGreen),
+                title: Text(S.downloadPdf),
+                onTap: () => _export(asPdf: true),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.list_alt, color: kGreen),
-                title: const Text('Télécharger liste des tokens'),
-                onTap: _downloadTokensReport,
+                leading: const Icon(Icons.image, color: kGreen),
+                title: Text(S.downloadImage),
+                onTap: () => _export(asPdf: false),
               ),
             ],
           ),
@@ -493,12 +429,10 @@ class _StatCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.icon,
-    this.subtitle,
   });
   final String label;
   final String value;
   final IconData icon;
-  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -512,36 +446,9 @@ class _StatCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
             Text(label, style: const TextStyle(fontSize: 11, color: kMuted)),
-            if (subtitle != null)
-              Text(subtitle!, style: const TextStyle(fontSize: 11, color: kMuted)),
           ],
         ),
       ),
     );
   }
-}
-
-class _BarPainter extends CustomPainter {
-  _BarPainter({required this.values, required this.color});
-  final List<int> values;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (values.isEmpty) return;
-    final maxV = values.reduce(math.max).clamp(1, 9999);
-    final barW = size.width / values.length;
-    final paint = Paint()..color = color.withValues(alpha: 0.85);
-    for (var i = 0; i < values.length; i++) {
-      final h = (values[i] / maxV) * size.height;
-      final r = RRect.fromRectAndRadius(
-        Rect.fromLTWH(i * barW + 2, size.height - h, barW - 4, h),
-        const Radius.circular(3),
-      );
-      canvas.drawRRect(r, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BarPainter old) => old.values != values;
 }
