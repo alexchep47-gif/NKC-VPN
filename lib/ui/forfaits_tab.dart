@@ -189,10 +189,8 @@ class _PricePlan {
 
   String get durationLabel => S.day(days);
 
-  String get gbLabel {
-    if (unlimited) return S.unlimited;
-    return gb == gb.roundToDouble() ? '${gb.toInt()} Go' : '$gb Go';
-  }
+  /// Pure "Illimité" / "Unlimited" — no 150 Go or other volume.
+  String get gbLabel => S.formatGb(gb, unlimited: unlimited);
 
   String get priceLabel {
     if (priceFcfa == 0) return S.free;
