@@ -19,6 +19,7 @@ android {
         // Android 9 (API 28) and above
         minSdk = 28
         targetSdk = flutter.targetSdkVersion
+        // Always take Flutter pubspec version — must increase for in-place updates
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
@@ -27,16 +28,19 @@ android {
         getByName("debug") {
             enableV1Signing = true
             enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildTypes {
         release {
-            // Sideload: signed with debug keystore (v1 + v2).
-            // Replace with a release keystore before Play Store.
+            // Same keystore as previous sideload builds → update without uninstall
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             isShrinkResources = false
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
