@@ -24,7 +24,10 @@ class VpnService extends ChangeNotifier {
           await _channel.invokeMethod<bool>('isVpnServiceRunning') ?? false;
       _setState(running ? VpnState.connected : VpnState.disconnected);
     } on PlatformException {
-    } on MissingPluginException {}
+      _setState(VpnState.error);
+    } on MissingPluginException {
+      _setState(VpnState.error);
+    }
   }
 
   Future<bool> requestPermission() async {
@@ -70,14 +73,22 @@ class VpnService extends ChangeNotifier {
     }
   }
 
-  Future<void> disconnect() async {
+  Future<bool> disconnect() async {
+    if (!Platform.isAndroid) {
+      _setState(VpnState.disconnected);
+      return true;
+    }
     try {
-      if (Platform.isAndroid) {
-        await _channel.invokeMethod<void>('stopVpnService');
-      }
+      await _channel.invokeMethod<void>('stopVpnService');
+      _setState(VpnState.disconnected);
+      return true;
     } on PlatformException {
-    } on MissingPluginException {}
-    _setState(VpnState.disconnected);
+      _setState(VpnState.error);
+      return false;
+    } on MissingPluginException {
+      _setState(VpnState.error);
+      return false;
+    }
   }
 
   void markDisconnected() => _setState(VpnState.disconnected);

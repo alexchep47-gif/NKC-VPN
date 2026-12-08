@@ -124,7 +124,21 @@ class _HomeTabState extends State<HomeTab> {
     if (_vpnActionInProgress) return;
 
     if (connected) {
-      await _vpnService.disconnect();
+      final stopped = await _vpnService.disconnect();
+      if (!stopped) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                S.isEn
+                    ? 'Could not stop the VPN tunnel.'
+                    : 'Impossible d’arrêter le tunnel VPN.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
       if (mounted) setState(() => connected = false);
       BandwidthMonitor.instance.stop();
       await NkcNotifications.instance.showVpnStopped();
