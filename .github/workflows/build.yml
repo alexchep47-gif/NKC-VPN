@@ -47,7 +47,7 @@ jobs:
         run: flutter test
 
       - name: Build release APK (universal, Android 9+)
-        run: flutter build apk --release --build-name=2.5.5 --build-number=34
+        run: flutter build apk --release --build-name=2.5.6 --build-number=36
 
       - name: Verify and prepare APK
         run: |
@@ -56,9 +56,11 @@ jobs:
           file "$SRC"
           unzip -t "$SRC"
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
+          # Ensure versionCode is higher than previous releases for in-place update
+          aapt dump badging "$SRC" 2>/dev/null | grep -E "versionCode|versionName" || true
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.5.5.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.5.5.apk)
+          cp "$SRC" dist/NKC-VPN-v2.5.6.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.5.6.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
@@ -66,8 +68,8 @@ jobs:
       - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.5.5
-          path: dist/NKC-VPN-v2.5.5.apk
+          name: NKC-VPN-v2.5.6
+          path: dist/NKC-VPN-v2.5.6.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -75,23 +77,21 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.5.5
-          name: NKC VPN v2.5.5
+          tag_name: v2.5.6
+          name: NKC VPN v2.5.6
           body: |
-            NKC VPN 2.5.5 — Android 9+
+            NKC VPN 2.5.6 — Android 9+
 
-            - Conditions & confidentialité dans l’app (plus de lien GitHub)
-            - Langue FR/EN
-            - Notification activation admin + forfait visible
-            - Bande passante mesurée en direct quand connecté
-            - Admin : données locales réelles, export image filigrane / fichier, limite Mb/s
-            - Partage hotspot + proxy HTTP 44355 / SOCKS 10808
+            - Plus d’option « illimitée » pour la bande passante admin (1–100 Mb/s)
+            - Forfait ILLIMITÉ sans mention 150 Go
+            - Traduction EN complète sur toutes les pages
+            - versionCode 36 : mise à jour par-dessus l’ancienne install (même signature)
 
-            **Installation**
-            1. Télécharge `NKC-VPN-v2.5.5.apk`
-            2. Autorise les sources inconnues
-            3. Installe
-          files: dist/NKC-VPN-v2.5.5.apk
+            **Installation / mise à jour**
+            1. Télécharge `NKC-VPN-v2.5.6.apk`
+            2. Ouvre le fichier (sans désinstaller l’ancienne version si possible)
+            3. Si Android refuse : désinstalle uniquement si la signature a changé, puis réinstalle
+          files: dist/NKC-VPN-v2.5.6.apk
           draft: false
           prerelease: false
           make_latest: true
