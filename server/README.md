@@ -1,35 +1,64 @@
-# NKC VPN Backend
+# NKC VPN Backend (prod)
 
-## Stack
-- **FastAPI** on `127.0.0.1:8000`
-- **Nginx** reverse proxy + **Let's Encrypt** on `nkcvpn.duckdns.org`
-- **SQLite** under `/root/nkc_api/nkc.db`
-- Rate-limit: 60 req / IP / minute
-- Admin routes require `Authorization: Bearer <NKC_ADMIN_API_KEY>`
+**Protocol for the app: WireGuard only.** VLESS stays on the VPS unused until needed.
 
-## Endpoints
-| Method | Path | Auth | Role |
-|--------|------|------|------|
-| GET | `/health` | no | healthcheck |
-| POST | `/v1/status` | no | token status |
-| POST | `/v1/activate` | no | client poll after admin activation |
-| POST | `/v1/referral/register` | no | filleul → parrain |
-| POST | `/v1/referral/status` | no | compteur parrain |
-| POST | `/v1/referral/claim` | no | bonus 1 Go |
-| POST | `/v1/admin/activate` | admin | activate plan |
-| POST | `/v1/admin/revoke` | admin | revoke |
-| GET | `/v1/admin/stats` | admin | counts |
+## Security rules
+- Client **private key** is generated on the phone and **never** sent to the API, admin, or chat.
+- Server stores only `publicKey` + assigns `10.0.0.x/32`.
+- Admin auth = JWT from `POST /admin/login` (username `nkc-agent` by default).
+- Prefer SSH key login; disable password auth on sshd.
 
-## Deploy (on VPS as root)
-1. Point DuckDNS `nkcvpn` A record → `77.216.224.147`
-2. Copy `api.py` + `deploy.sh` to the server
-3. `chmod +x deploy.sh && ./deploy.sh`
-4. Save the generated `NKC_ADMIN_API_KEY`
-5. Put the same URL in the Flutter app: `https://nkcvpn.duckdns.org`
+## Routes
 
-## Security checklist
-- Change root password if it was ever shared in chat
-- Never commit WireGuard private keys or API keys to GitHub
-- Prefer TLS/Reality for V2Ray on 443 (currently TLS off is weak)
-- Keep WireGuard UDP 51820 open only if needed
-- Rotate `NKC_ADMIN_API_KEY` periodically
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| GET | `/health` | — | health |
+| POST | `/register` | — | `{token, publicKey}` from app |
+| GET/POST | `/status` | — | plan + WireGuard config (no private key) |
+| POST | `/referral/register` | — | sponsor link |
+| POST | `/admin/login` | — | `{username,password}` → JWT |
+| POST | `/admin/activate` | JWT | assign IP + `wg set` + quota |
+| POST | `/admin/revoke` | JWT | `wg set peer remove` |
+| GET | `/admin/tokens` | JWT | list + transfer |
+| GET | `/admin/historique?token=` | JWT | history |
+| GET | `/admin/stats` | JWT | aggregates + `wg show transfer` |
+
+### `/status` WireGuard payload (example)
+```json
+{
+  "ip": "10.0.0.4/32",
+  "serverPublicKey": "wIBJsr8rugt+HLXB5S0vI6+RxScj7jPMkDSICnJMiXY=",
+  "endpoint": "77.216.224.147:51820",
+  "dns": "1.1.1.1,8.8.8.8",
+  "mtu": 1280,
+  "allowedIps": "0.0.0.0/0",
+  "persistentKeepalive": 25,
+  "protocol": "wireguard"
+}
+```
+The app merges this with its **local** private key to build the tunnel.
+
+## Env (systemd)
+```
+NKC_DATA_DIR=/root/nkc_api
+NKC_WG_INTERFACE=wg0
+NKC_WG_SERVER_PUBLIC_KEY=wIBJsr8rugt+HLXB5S0vI6+RxScj7jPMkDSICnJMiXY=
+NKC_WG_ENDPOINT=77.216.224.147:51820
+NKC_WG_DNS=1.1.1.1,8.8.8.8
+NKC_WG_MTU=1280
+NKC_ADMIN_USER=nkc-agent
+NKC_ADMIN_PASSWORD=use-a-long-secret
+NKC_JWT_SECRET=another-long-random
+```
+
+## Deploy
+1. DuckDNS A record → VPS IP
+2. SSH key auth (no password in chat)
+3. Copy `api.py`, run venv + systemd (see `deploy.sh`)
+4. `systemctl restart nkc-api`
+5. `curl -s https://nkcvpn.duckdns.org/health`
+
+## App sequence
+1. First launch: generate WG keypair in secure storage → `POST /register`
+2. User pays → admin `POST /admin/activate`
+3. App `GET /status` → receives IP + server public key → `VpnService.connect()` WireGuard only
