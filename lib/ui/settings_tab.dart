@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
 import '../services/admin_stats_service.dart';
 import '../services/settings_store.dart';
 import '../theme/theme_controller.dart';
@@ -27,20 +28,21 @@ class _SettingsTabState extends State<SettingsTab> {
     await Clipboard.setData(ClipboardData(text: widget.token));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Token copié')),
+      SnackBar(content: Text(S.tokenCopied)),
     );
   }
 
   Future<void> _inviteFriend() async {
     await Share.share(
-      'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h. Mon code : ${widget.token}. '
-      'Chaîne : $kChannel',
+      S.isEn
+          ? 'Hi! Try NKC VPN — 1 GB FREE for 24h. My code: ${widget.token}. Channel: $kChannel'
+          : 'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h. Mon code : ${widget.token}. Chaîne : $kChannel',
     );
     await _store.recordReferral();
     if (mounted) setState(() {});
     if (_store.hasReferralBadge && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Badge 1 Go : 5 parrainages atteints !')),
+        SnackBar(content: Text(S.referralBadgeReached)),
       );
     }
   }
@@ -50,26 +52,32 @@ class _SettingsTabState extends State<SettingsTab> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Espace administrateur'),
+        title: Text(S.adminSpace),
         content: TextField(
           controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Code admin',
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            labelText: S.adminCode,
+            border: const OutlineInputBorder(),
           ),
           obscureText: true,
           textCapitalization: TextCapitalization.characters,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Entrer')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(S.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(S.enter),
+          ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
     if (!AdminStatsService.isAdminCode(controller.text)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Accès refusé.')),
+        SnackBar(content: Text(S.accessDenied)),
       );
       return;
     }
@@ -92,20 +100,24 @@ class _SettingsTabState extends State<SettingsTab> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Paramètres',
-          style: TextStyle(fontWeight: FontWeight.w800, color: titleColor, fontSize: 22),
+          S.settings,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: titleColor,
+            fontSize: 22,
+          ),
         ),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          _SectionLabel('COMPTE'),
+          _SectionLabel(S.account),
           Card(
             child: Column(
               children: [
                 ListTile(
                   leading: const Icon(Icons.vpn_key_outlined, color: kGreen),
-                  title: const Text('Mon Token'),
+                  title: Text(S.myToken),
                   subtitle: Text(
                     widget.token,
                     maxLines: 1,
@@ -114,26 +126,31 @@ class _SettingsTabState extends State<SettingsTab> {
                   ),
                   trailing: TextButton(
                     onPressed: _copyToken,
-                    child: const Text('Copier'),
+                    child: Text(S.copy),
                   ),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.history, color: kGreen),
-                  title: const Text('Historique des recharges'),
+                  title: Text(S.rechargeHistory),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const RechargeHistoryPage()),
+                    MaterialPageRoute(
+                      builder: (_) => const RechargeHistoryPage(),
+                    ),
                   ),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.people_outline, color: kGreen),
-                  title: const Text('Parrainer un ami'),
-                  subtitle: const Text('Parraine 5 amis = 1 Go gratuit'),
+                  title: Text(S.referFriend),
+                  subtitle: Text(S.referSubtitle),
                   trailing: _store.hasReferralBadge
                       ? Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
                             color: kGreen.withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(12),
@@ -149,7 +166,10 @@ class _SettingsTabState extends State<SettingsTab> {
                         )
                       : Text(
                           '${_store.referralCount}/5',
-                          style: TextStyle(color: muted, fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            color: muted,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                   onTap: _inviteFriend,
                 ),
@@ -157,17 +177,15 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
           const SizedBox(height: 16),
-          _SectionLabel('CONNEXION'),
+          _SectionLabel(S.connection),
           Card(
             child: Column(
               children: [
                 SwitchListTile(
                   secondary: const Icon(Icons.wifi_tethering, color: kGreen),
-                  title: const Text('Partager ma connexion'),
+                  title: Text(S.shareConnection),
                   subtitle: Text(
-                    _store.shareOn
-                        ? 'ON — Wi-Fi / HTTP 44355 / SOCKS 10808'
-                        : 'OFF',
+                    _store.shareOn ? S.shareOnLabel : 'OFF',
                     style: TextStyle(fontSize: 12, color: muted),
                   ),
                   value: _store.shareOn,
@@ -180,7 +198,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 const Divider(height: 1),
                 SwitchListTile(
                   secondary: const Icon(Icons.speed, color: kGreen),
-                  title: const Text('Mode haute performance'),
+                  title: Text(S.highPerf),
                   value: _store.highPerf,
                   activeColor: kGreen,
                   onChanged: (v) async {
@@ -191,7 +209,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 const Divider(height: 1),
                 SwitchListTile(
                   secondary: const Icon(Icons.compress, color: kGreen),
-                  title: const Text('Compression des données'),
+                  title: Text(S.compress),
                   value: _store.dataCompress,
                   activeColor: kGreen,
                   onChanged: (v) async {
@@ -203,7 +221,7 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
           const SizedBox(height: 16),
-          _SectionLabel('APPARENCE'),
+          _SectionLabel(S.appearance),
           Card(
             child: Column(
               children: [
@@ -212,7 +230,7 @@ class _SettingsTabState extends State<SettingsTab> {
                     darkOn ? Icons.dark_mode : Icons.light_mode,
                     color: kGreen,
                   ),
-                  title: const Text('Mode sombre'),
+                  title: Text(S.darkMode),
                   value: darkOn,
                   activeColor: kGreen,
                   onChanged: (v) async {
@@ -225,7 +243,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.language, color: kGreen),
-                  title: const Text('Langue'),
+                  title: Text(S.language),
                   subtitle: Text(
                     _store.language == 'en' ? 'English' : 'Français',
                     style: TextStyle(color: muted),
@@ -242,13 +260,13 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
           const SizedBox(height: 16),
-          _SectionLabel('AIDE'),
+          _SectionLabel(S.help),
           Card(
             child: Column(
               children: [
                 ListTile(
                   leading: const Icon(Icons.help_outline, color: kGreen),
-                  title: const Text('Support'),
+                  title: Text(S.support),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const SupportPage()),
@@ -257,7 +275,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.info_outline, color: kGreen),
-                  title: const Text('À propos NKC VPN'),
+                  title: Text(S.about),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const AboutPage()),
@@ -265,8 +283,11 @@ class _SettingsTabState extends State<SettingsTab> {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.admin_panel_settings_outlined, color: kNightBlue),
-                  title: const Text('Admin'),
+                  leading: const Icon(
+                    Icons.admin_panel_settings_outlined,
+                    color: kNightBlue,
+                  ),
+                  title: Text(S.admin),
                   trailing: const Icon(Icons.lock_outline),
                   onTap: _openAdminGate,
                 ),
