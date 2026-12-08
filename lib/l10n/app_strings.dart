@@ -136,9 +136,9 @@ class S {
   /// Unit label: GB (EN) / Go (FR)
   static String get dataUnit => isEn ? 'GB' : 'Go';
 
-  /// Format remaining or plan size.
+  /// Format remaining or plan size. High values or unlimited flag → "Unlimited" / "Illimité".
   static String formatGb(double gb, {bool unlimited = false}) {
-    if (unlimited || gb >= 500) return unlimited;
+    if (unlimited || gb >= 500) return S.unlimited;
     final v = gb == gb.roundToDouble() ? gb.toInt().toString() : gb.toStringAsFixed(1);
     return '$v $dataUnit';
   }
