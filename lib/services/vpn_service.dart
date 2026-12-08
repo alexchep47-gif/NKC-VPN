@@ -5,10 +5,7 @@ import 'package:flutter/services.dart';
 
 enum VpnState { disconnected, connecting, connected, error }
 
-/// Contrôleur VPN partagé par toute l’application.
-///
-/// L’état et le processus vivent côté Android : la destruction d’un onglet
-/// Flutter ne doit jamais arrêter le service natif.
+/// Contrôleur VPN partagé — état côté Android (service foreground).
 class VpnService extends ChangeNotifier {
   VpnService._internal();
   factory VpnService() => instance;
@@ -23,13 +20,11 @@ class VpnService extends ChangeNotifier {
   Future<void> refresh() async {
     if (!Platform.isAndroid) return;
     try {
-      final running = await _channel.invokeMethod<bool>('isVpnServiceRunning') ?? false;
+      final running =
+          await _channel.invokeMethod<bool>('isVpnServiceRunning') ?? false;
       _setState(running ? VpnState.connected : VpnState.disconnected);
     } on PlatformException {
-      // L’état local reste inchangé si Android ne répond pas encore.
-    } on MissingPluginException {
-      // Tests et plateformes non Android.
-    }
+    } on MissingPluginException {}
   }
 
   Future<bool> requestPermission() async {
@@ -43,7 +38,8 @@ class VpnService extends ChangeNotifier {
     }
   }
 
-  Future<bool> connect() async {
+  /// [wgConfig] = fichier conf WireGuard complet (clé privée locale incluse).
+  Future<bool> connect({String? wgConfig}) async {
     if (_state == VpnState.connected || _state == VpnState.connecting) {
       return _state == VpnState.connected;
     }
@@ -58,7 +54,11 @@ class VpnService extends ChangeNotifier {
         _setState(VpnState.error);
         return false;
       }
-      final started = await _channel.invokeMethod<bool>('startVpnService') ?? false;
+      final started = await _channel.invokeMethod<bool>(
+            'startVpnService',
+            {'config': wgConfig ?? ''},
+          ) ??
+          false;
       _setState(started ? VpnState.connected : VpnState.error);
       return started;
     } on PlatformException {
@@ -76,10 +76,7 @@ class VpnService extends ChangeNotifier {
         await _channel.invokeMethod<void>('stopVpnService');
       }
     } on PlatformException {
-      // L’état Flutter reste cohérent même si Android est déjà arrêté.
-    } on MissingPluginException {
-      // Tests et plateformes non Android.
-    }
+    } on MissingPluginException {}
     _setState(VpnState.disconnected);
   }
 
