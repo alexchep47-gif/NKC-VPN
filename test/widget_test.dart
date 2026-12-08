@@ -64,11 +64,12 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: ForfaitsTab(token: 'NKC-TEST')),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('TEST 1 Go OFFERT'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, -2000));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('NKC ILLIMITÉ'), findsOneWidget);
   });
 }
