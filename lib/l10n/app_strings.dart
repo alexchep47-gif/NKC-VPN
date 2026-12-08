@@ -1,6 +1,6 @@
 import '../services/settings_store.dart';
 
-/// Chaînes FR/EN selon la langue choisie.
+/// Chaînes FR/EN selon la langue choisie — utilisées sur toutes les pages.
 class S {
   S._();
   static bool get isEn => SettingsStore.instance.language == 'en';
@@ -68,14 +68,68 @@ class S {
   static String get planActivatedTitle =>
       isEn ? 'Plan activated' : 'Forfait activé';
   static String planActivatedBody(String name, String gb) => isEn
-      ? 'Your plan « $name » ($gb GB) is now active.'
-      : 'Ton forfait « $name » ($gb Go) est maintenant actif.';
+      ? 'Your plan « $name » ($gb) is now active.'
+      : 'Ton forfait « $name » ($gb) est maintenant actif.';
   static String get noServerData => isEn
       ? 'No live server data yet. Only real local records are shown.'
       : 'Pas encore de données serveur en direct. Seuls les enregistrements locaux réels s’affichent.';
-  static String get downloadPdf => isEn ? 'Download PDF' : 'Télécharger PDF';
+  static String get downloadPdf => isEn ? 'Download report file' : 'Télécharger le fichier';
   static String get downloadImage => isEn ? 'Download image' : 'Télécharger image';
   static String get bandwidthLimit =>
       isEn ? 'Bandwidth limit (Mbps)' : 'Limite de bande passante (Mb/s)';
-  static String get unlimitedBw => isEn ? 'Unlimited' : 'Illimitée';
+  static String get unlimited => isEn ? 'Unlimited' : 'Illimité';
+  static String get free => isEn ? 'Free' : 'Gratuit';
+  static String day(int n) => isEn
+      ? (n == 1 ? '1 day' : '$n days')
+      : (n == 1 ? '1 jour' : '$n jours');
+  static String get plansUnavailable => isEn
+      ? 'Plans are not available right now.'
+      : 'Les forfaits ne sont pas disponibles pour le moment.';
+  static String get retry => isEn ? 'Retry' : 'Réessayer';
+  static String get confirmPlan => isEn ? 'Confirm plan' : 'Confirmer le forfait';
+  static String get planLabel => isEn ? 'Plan' : 'Forfait';
+  static String get priceLabel => isEn ? 'Price' : 'Prix';
+  static String get durationLabel => isEn ? 'Duration' : 'Durée';
+  static String get paymentNetwork =>
+      isEn ? 'Payment network' : 'Réseau de paiement';
+  static String get sendWhatsApp => isEn
+      ? 'Send the request on WhatsApp'
+      : 'Envoyer la demande sur WhatsApp';
+  static String get supportIntro => isEn
+      ? 'A question or an issue? Contact a WhatsApp admin.'
+      : 'Une question ou un problème ? Contacte un admin WhatsApp.';
+  static String get whatsappChannel =>
+      isEn ? 'NKC VPN WhatsApp channel' : 'Chaîne WhatsApp NKC VPN';
+  static String get noRechargeYet => isEn
+      ? 'No top-up yet.\nChoose a plan to get started.'
+      : 'Aucune recharge pour le moment.\nChoisis un forfait pour démarrer.';
+  static String get referralBadgeReached => isEn
+      ? '1 GB badge: 5 referrals reached!'
+      : 'Badge 1 Go : 5 parrainages atteints !';
+  static String get localTokens => isEn ? 'Local tokens' : 'Tokens locaux';
+  static String get activeUsers => isEn ? 'Active' : 'Actifs';
+  static String get activatePlan => isEn ? 'Activate a plan' : 'Activer un forfait';
+  static String get userToken => isEn ? 'User token' : 'Token utilisateur';
+  static String get revokeToken => isEn ? 'Revoke this token?' : 'Révoquer ce token ?';
+  static String get revoke => isEn ? 'Revoke' : 'Révoquer';
+  static String get activate => isEn ? 'Activate' : 'Activer';
+  static String get adminActions =>
+      isEn ? 'Administrator actions' : 'Actions administrateur';
+  static String get noLocalToken => isEn ? 'No local token.' : 'Aucun token local.';
+  static String get revoked => isEn ? 'REVOKED' : 'RÉVOQUÉ';
+  static String get noPlanShort => isEn ? 'No plan' : 'Sans forfait';
+  static String get unrevoke => isEn ? 'Lift revocation' : 'Lever révocation';
+  static String get exportFailed =>
+      isEn ? 'Export failed.' : 'Export impossible.';
+  static String get tokenBlocked =>
+      isEn ? 'The token will be blocked.' : 'Le token sera bloqué.';
+  static String get aboutTitle => isEn ? 'About' : 'À propos';
+  static String get upToDate => isEn ? 'You are up to date' : 'Tu es à jour';
+  static String get later => isEn ? 'Later' : 'Plus tard';
+  static String get download => isEn ? 'Download' : 'Télécharger';
+  static String get updateAvailable =>
+      isEn ? 'Update available' : 'Mise à jour disponible';
+  static String get rightsReserved => isEn
+      ? '© 2026 NKC VPN — All rights reserved'
+      : '© 2026 NKC VPN — Tous droits réservés';
 }
