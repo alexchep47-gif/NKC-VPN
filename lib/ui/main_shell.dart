@@ -1,13 +1,17 @@
 import 'dart:math';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/admin_user_service.dart';
+import '../services/nkc_api_client.dart';
 import '../services/notification_service.dart';
+import '../services/session_sync_service.dart';
 import '../services/update_service.dart';
+import '../services/wg_keypair_service.dart';
 import 'forfaits_tab.dart';
 import 'home_tab.dart';
 import 'settings_tab.dart';
@@ -27,7 +31,7 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
-    _loadToken();
+    _bootstrap();
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdates());
   }
 
@@ -69,7 +73,7 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
-  Future<void> _loadToken() async {
+  Future<void> _bootstrap() async {
     final prefs = await SharedPreferences.getInstance();
     var token = prefs.getString('nkc_token');
     if (token == null || token.isEmpty) {
@@ -85,6 +89,28 @@ class _MainShellState extends State<MainShell> {
       token = 'NKC-${groups.join('-')}';
       await prefs.setString('nkc_token', token);
     }
+
+    // 1) Keypair local (clé privée jamais uploadée)
+    await WgKeypairService.instance.loadOrCreate();
+
+    // 2) Register publicKey auprès de l’API
+    final pub = WgKeypairService.instance.publicKey;
+    if (pub != null && pub.isNotEmpty) {
+      String? device;
+      try {
+        final info = await DeviceInfoPlugin().androidInfo;
+        device = '${info.manufacturer} ${info.model}';
+      } catch (_) {}
+      await NkcApiClient.instance.register(
+        token: token,
+        publicKey: pub,
+        appareil: device,
+      );
+    }
+
+    // 3) Sync plan depuis /status
+    await SessionSyncService.instance.sync(token);
+
     await AdminUserService.instance.ensureRegistered(token);
     if (mounted) {
       setState(() {
