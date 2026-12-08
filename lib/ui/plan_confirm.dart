@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
 
 void showPlanConfirm(
   BuildContext context,
@@ -30,17 +31,21 @@ void showPlanConfirm(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Confirmer le forfait',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kNightBlue),
+                Text(
+                  S.confirmPlan,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: kNightBlue,
+                  ),
                 ),
                 const SizedBox(height: 12),
-                Text('Forfait : $name'),
-                Text('Prix : $price'),
-                Text('Durée : $duration'),
+                Text('${S.planLabel} : $name'),
+                Text('${S.priceLabel} : $price'),
+                Text('${S.durationLabel} : $duration'),
                 Text('Token : $token'),
                 const SizedBox(height: 12),
-                const Text('Réseau de paiement'),
+                Text(S.paymentNetwork),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -60,7 +65,10 @@ void showPlanConfirm(
                   ],
                 ),
                 const SizedBox(height: 20),
-                const Text('Envoyer la demande sur WhatsApp', style: TextStyle(fontWeight: FontWeight.w600)),
+                Text(
+                  S.sendWhatsApp,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -69,16 +77,24 @@ void showPlanConfirm(
                         onPressed: () {
                           final now = DateTime.now();
                           final date =
-                              '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year} à ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-                          final msg =
-                              'Bonjour NKC VPN, je veux activer mon forfait :\n'
-                              'Mon Token : $token\n'
-                              'Forfait : $name\n'
-                              'Prix : $price\n'
-                              'Réseau : $network\n'
-                              'Appareil : Android\n'
-                              'Date : $date\n'
-                              'J’ai effectué le paiement et je joins ma capture. Merci d’activer mon forfait.';
+                              '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+                          final msg = S.isEn
+                              ? 'Hello NKC VPN, I want to activate my plan:\n'
+                                  'Token: $token\n'
+                                  'Plan: $name\n'
+                                  'Price: $price\n'
+                                  'Network: $network\n'
+                                  'Device: Android\n'
+                                  'Date: $date\n'
+                                  'I made the payment and will send my screenshot. Please activate my plan.'
+                              : 'Bonjour NKC VPN, je veux activer mon forfait :\n'
+                                  'Mon Token : $token\n'
+                                  'Forfait : $name\n'
+                                  'Prix : $price\n'
+                                  'Réseau : $network\n'
+                                  'Appareil : Android\n'
+                                  'Date : $date\n'
+                                  'J’ai effectué le paiement et je joins ma capture. Merci d’activer mon forfait.';
                           Navigator.pop(ctx);
                           openWhatsApp(kAdmin1, text: msg);
                         },
@@ -91,20 +107,30 @@ void showPlanConfirm(
                         onPressed: () {
                           final now = DateTime.now();
                           final date =
-                              '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year} à ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-                          final msg =
-                              'Bonjour NKC VPN, je veux activer mon forfait :\n'
-                              'Mon Token : $token\n'
-                              'Forfait : $name\n'
-                              'Prix : $price\n'
-                              'Réseau : $network\n'
-                              'Appareil : Android\n'
-                              'Date : $date\n'
-                              'J’ai effectué le paiement et je joins ma capture. Merci d’activer mon forfait.';
+                              '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+                          final msg = S.isEn
+                              ? 'Hello NKC VPN, I want to activate my plan:\n'
+                                  'Token: $token\n'
+                                  'Plan: $name\n'
+                                  'Price: $price\n'
+                                  'Network: $network\n'
+                                  'Device: Android\n'
+                                  'Date: $date\n'
+                                  'I made the payment and will send my screenshot. Please activate my plan.'
+                              : 'Bonjour NKC VPN, je veux activer mon forfait :\n'
+                                  'Mon Token : $token\n'
+                                  'Forfait : $name\n'
+                                  'Prix : $price\n'
+                                  'Réseau : $network\n'
+                                  'Appareil : Android\n'
+                                  'Date : $date\n'
+                                  'J’ai effectué le paiement et je joins ma capture. Merci d’activer mon forfait.';
                           Navigator.pop(ctx);
                           openWhatsApp(kAdmin2, text: msg);
                         },
-                        style: FilledButton.styleFrom(backgroundColor: kNightBlue),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kNightBlue,
+                        ),
                         child: const Text('Admin 2'),
                       ),
                     ),
