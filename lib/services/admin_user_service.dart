@@ -23,7 +23,7 @@ class AdminUserRecord {
   String? planName;
   double? planGb;
   int? planDays;
-  /// null = illimitée côté client.
+  /// Always set by admin (1–100 Mb/s). No "unlimited" bandwidth option.
   double? bandwidthMbps;
   DateTime? expiresAt;
   bool revoked;
@@ -176,9 +176,17 @@ class AdminUserService {
     }
     if (u.revoked) return false;
 
+    final isUnlimited = planName.toUpperCase().contains('ILLIMIT') ||
+        planName.toUpperCase().contains('UNLIMIT') ||
+        gb <= 0 ||
+        gb >= 500;
+    // Store a high internal quota for unlimited so local remaining logic works;
+    // UI displays "Illimité" / "Unlimited" when plan name or value indicates it.
+    final storedGb = isUnlimited ? 9999.0 : gb;
+
     final exp = DateTime.now().add(Duration(days: days));
     u.planName = planName;
-    u.planGb = gb;
+    u.planGb = storedGb;
     u.planDays = days;
     u.bandwidthMbps = bandwidthMbps;
     u.expiresAt = exp;
@@ -189,9 +197,9 @@ class AdminUserService {
     final local = p.getString('nkc_token');
     if (local == token) {
       await p.setBool('nkc_has_plan', true);
-      await p.setDouble('nkc_remaining_gb', gb);
+      await p.setDouble('nkc_remaining_gb', storedGb);
       await p.setDouble('nkc_used_gb', 0);
-      await p.setDouble('nkc_total_gb', gb);
+      await p.setDouble('nkc_total_gb', storedGb);
       final label =
           '${exp.day.toString().padLeft(2, '0')}/${exp.month.toString().padLeft(2, '0')}/${exp.year}';
       await p.setString('nkc_expires_at', label);
@@ -204,14 +212,16 @@ class AdminUserService {
       }
 
       final hist = p.getStringList('nkc_recharge_history') ?? [];
-      final bwLabel =
-          bandwidthMbps == null ? 'BW illimitée' : 'BW ${bandwidthMbps.toStringAsFixed(0)} Mb/s';
-      hist.insert(0, 'ADMIN · $planName · $gb Go · $days j · $bwLabel · $label');
+      final gbPart = isUnlimited ? 'Unlimited' : '${gb.toStringAsFixed(0)} GB';
+      final bwPart = bandwidthMbps == null
+          ? 'BW n/a'
+          : 'BW ${bandwidthMbps.toStringAsFixed(0)} Mbps';
+      hist.insert(0, 'ADMIN · $planName · $gbPart · $days d · $bwPart · $label');
       await p.setStringList('nkc_recharge_history', hist);
 
       await NkcNotifications.instance.showPlanActivated(
         planName: planName,
-        gbLabel: gb.toStringAsFixed(0),
+        gbLabel: isUnlimited ? 'Unlimited' : '${gb.toStringAsFixed(0)} GB',
       );
       await p.setBool('nkc_plan_just_activated', true);
     }
