@@ -65,7 +65,7 @@ void main() {
       const MaterialApp(home: ForfaitsTab(token: 'NKC-TEST')),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(seconds: 1));
 
     expect(find.text('TEST 1 Go OFFERT'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, -2000));
