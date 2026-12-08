@@ -1,6 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:nkc_vpn/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -60,7 +61,7 @@ void main() {
   });
 
   test('official price grid contains the supported plans', () async {
-    final prices = await rootBundle.loadString('assets/prices.json');
+    final prices = await File('assets/prices.json').readAsString();
     expect(prices, contains('TEST 1 Go OFFERT'));
     expect(prices, contains('NKC ILLIMITÉ'));
   });
