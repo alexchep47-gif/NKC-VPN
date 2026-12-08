@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
 
 /// Courbes sinusoïdales animées représentant le débit entrant et sortant.
 class BandwidthWave extends StatefulWidget {
@@ -50,7 +51,7 @@ class _BandwidthWaveState extends State<BandwidthWave>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Bande passante',
+              S.bandwidth,
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 color: isDark ? Colors.white : kNightBlue,
@@ -58,9 +59,7 @@ class _BandwidthWaveState extends State<BandwidthWave>
             ),
             const SizedBox(height: 4),
             Text(
-              widget.active
-                  ? 'Débit en direct'
-                  : 'Connecte-toi pour voir ton débit',
+              widget.active ? S.liveSpeed : S.connectToSee,
               style: TextStyle(
                 fontSize: 12,
                 color: isDark ? kMutedDark : kMuted,
@@ -87,9 +86,17 @@ class _BandwidthWaveState extends State<BandwidthWave>
             const SizedBox(height: 8),
             Row(
               children: [
-                _Legend(color: kGreen, label: 'DL ${widget.active ? widget.downloadMbps.toStringAsFixed(1) : '0.0'} Mb/s'),
+                _Legend(
+                  color: kGreen,
+                  label:
+                      'DL ${widget.active ? widget.downloadMbps.toStringAsFixed(1) : '0.0'} Mb/s',
+                ),
                 const SizedBox(width: 16),
-                _Legend(color: const Color(0xFF3B82F6), label: 'UL ${widget.active ? widget.uploadMbps.toStringAsFixed(1) : '0.0'} Mb/s'),
+                _Legend(
+                  color: const Color(0xFF3B82F6),
+                  label:
+                      'UL ${widget.active ? widget.uploadMbps.toStringAsFixed(1) : '0.0'} Mb/s',
+                ),
               ],
             ),
           ],
@@ -109,9 +116,16 @@ class _Legend extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
         const SizedBox(width: 6),
-        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
       ],
     );
   }
@@ -138,8 +152,13 @@ class _WavePainter extends CustomPainter {
       for (double x = 0; x <= size.width; x++) {
         final t = x / size.width;
         final y = mid +
-            math.sin(t * freq * 2 * math.pi + phase + phaseShift) * amp * size.height +
-            math.sin(t * freq * 4 * math.pi + phase * 1.3) * amp * 0.25 * size.height;
+            math.sin(t * freq * 2 * math.pi + phase + phaseShift) *
+                amp *
+                size.height +
+            math.sin(t * freq * 4 * math.pi + phase * 1.3) *
+                amp *
+                0.25 *
+                size.height;
         if (x == 0) {
           path.moveTo(x, y);
         } else {
