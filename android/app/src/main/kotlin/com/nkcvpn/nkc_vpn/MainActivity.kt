@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.provider.Settings
 import com.wireguard.crypto.KeyPair
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -22,6 +23,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "openHotspotSettings" -> result.success(openHotspotSettings())
                     "requestVpnPermission" -> requestVpnPermission(result)
                     "generateWgKeypair" -> {
                         try {
@@ -60,6 +62,23 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun openHotspotSettings(): Boolean {
+        val actions = listOf(
+            Settings.ACTION_TETHER_SETTINGS,
+            Settings.ACTION_WIRELESS_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+        for (action in actions) {
+            try {
+                startActivity(Intent(action))
+                return true
+            } catch (_: Exception) {
+                // Try the next system settings screen on devices with vendor-specific routing.
+            }
+        }
+        return false
     }
 
     private fun requestVpnPermission(result: MethodChannel.Result) {

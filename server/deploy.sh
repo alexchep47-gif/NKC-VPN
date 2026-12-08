@@ -4,12 +4,16 @@
 set -euo pipefail
 
 DOMAIN="${NKC_DOMAIN:-nkcvpn.duckdns.org}"
+if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ || "$DOMAIN" == .* || "$DOMAIN" == *. || "$DOMAIN" == *..* ]]; then
+  echo "NKC_DOMAIN must be a valid hostname."
+  exit 1
+fi
 API_DIR="/root/nkc_api"
 REPO_API="/root/NKC-VPN/server/api.py"
 
 echo "==> Packages"
 apt-get update -y
-apt-get install -y python3 python3-pip python3-venv nginx certbot python3-certbot-nginx ufw
+apt-get install -y python3 python3-pip python3-venv nginx certbot python3-certbot-nginx ufw openssl
 
 echo "==> App dir"
 mkdir -p "$API_DIR"
@@ -29,11 +33,47 @@ source venv/bin/activate
 pip install --upgrade pip
 pip install "fastapi>=0.115" "uvicorn[standard]>=0.30" "pydantic>=2"
 
-if [[ -z "${NKC_ADMIN_API_KEY:-}" ]]; then
+SECRETS_DIR="/etc/nkc-api"
+API_KEY_FILE="$SECRETS_DIR/admin-api-key"
+JWT_SECRET_FILE="$SECRETS_DIR/jwt-secret"
+SECRETS_ENV_FILE="$SECRETS_DIR/nkc-api.env"
+umask 077
+install -d -o root -g root -m 700 "$SECRETS_DIR"
+
+if [[ -n "${NKC_ADMIN_API_KEY:-}" ]]; then
+  printf '%s\n' "$NKC_ADMIN_API_KEY" >"$API_KEY_FILE"
+elif [[ -s "$API_KEY_FILE" ]]; then
+  NKC_ADMIN_API_KEY="$(<"$API_KEY_FILE")"
+else
   NKC_ADMIN_API_KEY="$(openssl rand -hex 32)"
+  printf '%s\n' "$NKC_ADMIN_API_KEY" >"$API_KEY_FILE"
   echo "Generated NKC_ADMIN_API_KEY=$NKC_ADMIN_API_KEY"
-  echo "Save this key — put it in /etc/systemd/system/nkc-api.service"
+  echo "Save this key securely; it authorizes admin plan activation."
 fi
+
+if [[ ! "$NKC_ADMIN_API_KEY" =~ ^[A-Za-z0-9_-]{32,}$ ]]; then
+  echo "NKC_ADMIN_API_KEY must contain at least 32 URL-safe characters."
+  exit 1
+fi
+
+if [[ -n "${NKC_JWT_SECRET:-}" ]]; then
+  printf '%s\n' "$NKC_JWT_SECRET" >"$JWT_SECRET_FILE"
+elif [[ -s "$JWT_SECRET_FILE" ]]; then
+  NKC_JWT_SECRET="$(<"$JWT_SECRET_FILE")"
+else
+  NKC_JWT_SECRET="$(openssl rand -hex 32)"
+  printf '%s\n' "$NKC_JWT_SECRET" >"$JWT_SECRET_FILE"
+fi
+
+if [[ ! "$NKC_JWT_SECRET" =~ ^[A-Za-z0-9_-]{32,}$ ]]; then
+  echo "NKC_JWT_SECRET must contain at least 32 URL-safe characters."
+  exit 1
+fi
+
+chmod 600 "$API_KEY_FILE" "$JWT_SECRET_FILE"
+printf 'NKC_ADMIN_API_KEY=%s\nNKC_JWT_SECRET=%s\n' \
+  "$NKC_ADMIN_API_KEY" "$NKC_JWT_SECRET" >"$SECRETS_ENV_FILE"
+chmod 600 "$SECRETS_ENV_FILE"
 
 cat >/etc/systemd/system/nkc-api.service <<EOF
 [Unit]
@@ -44,7 +84,7 @@ After=network.target
 Type=simple
 User=root
 WorkingDirectory=$API_DIR
-Environment=NKC_ADMIN_API_KEY=$NKC_ADMIN_API_KEY
+EnvironmentFile=$SECRETS_ENV_FILE
 Environment=NKC_DATA_DIR=$API_DIR
 ExecStart=$API_DIR/venv/bin/uvicorn api:app --host 127.0.0.1 --port 8000 --workers 2
 Restart=always
@@ -84,14 +124,13 @@ ufw allow OpenSSH
 ufw allow 80/tcp
 ufw allow 443/tcp
 ufw allow 51820/udp
-ufw --force enable || true
+ufw --force enable
 
 echo "==> TLS (DuckDNS must already point to this VPS)"
-certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m admin@$DOMAIN || \
-  echo "Certbot failed — check DuckDNS A record then rerun: certbot --nginx -d $DOMAIN"
+certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN"
 
 echo "==> Health"
-curl -sS http://127.0.0.1:8000/health || true
+curl -fsS --connect-timeout 5 --max-time 15 "https://$DOMAIN/health"
 echo
-echo "Done. API key is in the systemd unit. Test:"
+echo "Done. Admin API key is stored at $API_KEY_FILE (root-only). Test:"
 echo "  curl -s https://$DOMAIN/health"

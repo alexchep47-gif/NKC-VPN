@@ -53,11 +53,32 @@ class S {
       isEn ? 'Check for updates' : 'Vérifier les mises à jour';
   static String get slogan =>
       isEn ? 'A fast, stable and simple VPN.' : 'Un VPN rapide, stable et simple.';
-  static String get shareWifiTitle =>
-      isEn ? 'Share Wi‑Fi connection' : 'Partager la connexion Wi-Fi';
-  static String get shareOnLabel => isEn
-      ? 'ON — Wi‑Fi / HTTP 44355 / SOCKS 10808'
-      : 'ON — Wi-Fi / HTTP 44355 / SOCKS 10808';
+  static String get hotspotAction =>
+      isEn ? 'Open hotspot settings' : 'Ouvrir les réglages du point d’accès';
+  static String get hotspotInstructions => isEn
+      ? 'Open Android settings, then turn on the Wi‑Fi hotspot on your device.'
+      : 'Ouvre les réglages Android, puis active le point d’accès Wi-Fi sur ton appareil.';
+  static String get hotspotOpenSettingsHint => isEn
+      ? 'Opens Android hotspot settings; you must enable it there.'
+      : 'Ouvre les réglages Android ; active le point d’accès depuis cette page.';
+  static String get hotspotSettingsOpened => isEn
+      ? 'Hotspot settings opened. Turn on the access point there.'
+      : 'Réglages du point d’accès ouverts. Active-le depuis cette page.';
+  static String get hotspotSettingsUnavailable => isEn
+      ? 'Android hotspot settings could not be opened.'
+      : 'Impossible d’ouvrir les réglages du point d’accès Android.';
+  static String get hotspotImportant => isEn ? 'Important' : 'À savoir';
+  static String get hotspotDisclaimer => isEn
+      ? 'Android requires you to enable the hotspot in system settings. Devices connected to it are not automatically routed through the NKC VPN tunnel.'
+      : 'Android demande d’activer le point d’accès dans les réglages système. Les appareils connectés ne sont pas automatiquement protégés par le tunnel NKC VPN.';
+  static String get adminApiKey =>
+      isEn ? 'VPS admin API key' : 'Clé API admin du VPS';
+  static String get adminApiKeyHint => isEn
+      ? 'Used only for this request; it is not stored on the device.'
+      : 'Utilisée uniquement pour cette demande ; elle n’est pas enregistrée sur l’appareil.';
+  static String get activationFailed => isEn
+      ? 'Activation failed. Check the VPS key and server connection.'
+      : 'Activation échouée. Vérifie la clé du VPS et la connexion au serveur.';
   static String get inviteFriend => isEn ? 'Invite a friend' : 'Inviter un ami';
   static String get accessDenied => isEn ? 'Access denied.' : 'Accès refusé.';
   static String get adminSpace =>

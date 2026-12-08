@@ -1,10 +1,9 @@
-import 'dart:convert';
-
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
+import '../domain/plan.dart';
 import '../l10n/app_strings.dart';
+import '../services/plan_catalog_service.dart';
 import 'plan_confirm.dart';
 
 class ForfaitsTab extends StatefulWidget {
@@ -16,7 +15,7 @@ class ForfaitsTab extends StatefulWidget {
 }
 
 class _ForfaitsTabState extends State<ForfaitsTab> {
-  late Future<List<_PricePlan>> _plansFuture;
+  late Future<List<Plan>> _plansFuture;
 
   @override
   void initState() {
@@ -24,20 +23,14 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
     _plansFuture = _loadPlans();
   }
 
-  Future<List<_PricePlan>> _loadPlans() async {
-    final content = await rootBundle.loadString('assets/prices.json');
-    final data = jsonDecode(content) as Map<String, dynamic>;
-    final rawPlans = data['plans'] as List<dynamic>? ?? const [];
-    return rawPlans
-        .map((item) => _PricePlan.fromJson(item as Map<String, dynamic>))
-        .toList();
-  }
+  Future<List<Plan>> _loadPlans() =>
+      PlanCatalogService.instance.loadPlans();
 
   void _retry() {
     setState(() => _plansFuture = _loadPlans());
   }
 
-  List<_PricePlan> _section(List<_PricePlan> all, String kind) {
+  List<Plan> _section(List<Plan> all, String kind) {
     switch (kind) {
       case 'daily':
         return all.where((p) => p.days <= 3).toList();
@@ -62,7 +55,7 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
           style: TextStyle(fontWeight: FontWeight.w800, color: titleColor),
         ),
       ),
-      body: FutureBuilder<List<_PricePlan>>(
+      body: FutureBuilder<List<Plan>>(
         future: _plansFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
@@ -85,7 +78,7 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
           }
 
           final all = snapshot.data!;
-          final sections = <(String, List<_PricePlan>)>[
+          final sections = <(String, List<Plan>)>[
             (S.isEn ? 'Daily' : 'Journaliers', _section(all, 'daily')),
             (S.isEn ? 'Weekly' : 'Hebdomadaires', _section(all, 'weekly')),
             (S.isEn ? 'Monthly' : 'Mensuels', _section(all, 'monthly')),
@@ -131,7 +124,7 @@ class _PlanCard extends StatelessWidget {
     required this.token,
   });
 
-  final _PricePlan plan;
+  final Plan plan;
   final Color titleColor;
   final bool isDark;
   final String token;
@@ -186,53 +179,5 @@ class _PlanCard extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _PricePlan {
-  const _PricePlan({
-    required this.name,
-    required this.gb,
-    required this.days,
-    required this.priceFcfa,
-    required this.badge,
-    required this.unlimited,
-  });
-
-  factory _PricePlan.fromJson(Map<String, dynamic> json) {
-    final unlimited = json['unlimited'] as bool? ?? false;
-    return _PricePlan(
-      name: json['name'] as String? ?? 'NKC VPN',
-      gb: (json['gb'] as num?)?.toDouble() ?? 0,
-      days: (json['days'] as num?)?.toInt() ?? 0,
-      priceFcfa: (json['price_fcfa'] as num?)?.toInt() ?? 0,
-      badge: json['badge'] as String?,
-      unlimited: unlimited,
-    );
-  }
-
-  final String name;
-  final double gb;
-  final int days;
-  final int priceFcfa;
-  final String? badge;
-  final bool unlimited;
-
-  String get displayName {
-    if (unlimited) return S.isEn ? 'NKC UNLIMITED' : 'NKC ILLIMITÉ';
-    return name;
-  }
-
-  String get durationLabel => S.day(days);
-  String get gbLabel => S.formatGb(gb, unlimited: unlimited);
-
-  String get priceLabel {
-    if (priceFcfa == 0) return S.free;
-    final digits = priceFcfa.toString();
-    final grouped = digits.replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-      (match) => '${match[1]} ',
-    );
-    return '$grouped F';
   }
 }

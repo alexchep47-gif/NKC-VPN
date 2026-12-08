@@ -1,6 +1,50 @@
 {
   "plans": [
     {
+      "id": "flash_1go",
+      "name": "FLASH 1 Go",
+      "gb": 1,
+      "days": 1,
+      "price_fcfa": 100,
+      "badge": null,
+      "featured": false,
+      "is_free_test": false,
+      "unlimited": false
+    },
+    {
+      "id": "flash_3go",
+      "name": "FLASH 3 Go",
+      "gb": 3,
+      "days": 3,
+      "price_fcfa": 300,
+      "badge": null,
+      "featured": false,
+      "is_free_test": false,
+      "unlimited": false
+    },
+    {
+      "id": "semaine_5go",
+      "name": "SEMAINE 5 Go",
+      "gb": 5,
+      "days": 7,
+      "price_fcfa": 500,
+      "badge": null,
+      "featured": false,
+      "is_free_test": false,
+      "unlimited": false
+    },
+    {
+      "id": "semaine_10go",
+      "name": "SEMAINE + 10 Go",
+      "gb": 10,
+      "days": 7,
+      "price_fcfa": 900,
+      "badge": null,
+      "featured": false,
+      "is_free_test": false,
+      "unlimited": false
+    },
+    {
       "id": "best_seller_5go",
       "name": "BEST SELLER 5 Go",
       "gb": 5,

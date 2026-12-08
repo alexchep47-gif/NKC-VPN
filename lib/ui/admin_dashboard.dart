@@ -1,17 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
+import '../domain/plan.dart';
 import '../l10n/app_strings.dart';
 import '../services/admin_user_service.dart';
+import '../services/plan_catalog_service.dart';
 import '../services/report_export_service.dart';
-
-class _AdminPlan {
-  const _AdminPlan(this.name, this.gb, this.days, {this.unlimited = false});
-  final String name;
-  final double gb;
-  final int days;
-  final bool unlimited;
-}
 
 class AdminDashboardPage extends StatefulWidget {
   const AdminDashboardPage({super.key});
@@ -24,20 +18,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   int _section = 0;
   bool _exporting = false;
   List<AdminUserRecord> _users = const [];
-
-  static const _plans = <_AdminPlan>[
-    _AdminPlan('TEST 1 Go', 1, 1),
-    _AdminPlan('FLASH 1 Go', 1, 1),
-    _AdminPlan('FLASH 3 Go', 3, 3),
-    _AdminPlan('BEST SELLER 5 Go', 5, 3),
-    _AdminPlan('SEMAINE 5 Go', 5, 7),
-    _AdminPlan('SEMAINE + 10 Go', 10, 7),
-    _AdminPlan('NKC MOIS 15 Go', 15, 30),
-    _AdminPlan('NKC MOIS 30 Go', 30, 30),
-    _AdminPlan('NKC MOIS 60 Go', 60, 30),
-    _AdminPlan('NKC MOIS 100 Go', 100, 30),
-    _AdminPlan('NKC ILLIMITÉ', 0, 30, unlimited: true),
-  ];
+  List<Plan> _plans = const [];
 
   /// Bande passante obligatoire (Mb/s) — pas d’option « illimitée ».
   static const _bwChoices = <double>[1, 2, 5, 10, 20, 50, 100];
@@ -46,6 +27,16 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   void initState() {
     super.initState();
     _loadUsers();
+    _loadPlans();
+  }
+
+  Future<void> _loadPlans() async {
+    try {
+      final plans = await PlanCatalogService.instance.loadPlans();
+      if (mounted) setState(() => _plans = plans);
+    } catch (_) {
+      if (mounted) setState(() => _plans = const []);
+    }
   }
 
   Future<void> _loadUsers() async {
@@ -98,8 +89,22 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _activatePlanDialog({String? presetToken}) async {
+    if (_plans.isEmpty) await _loadPlans();
+    if (_plans.isEmpty || !mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(S.plansUnavailable)),
+        );
+      }
+      return;
+    }
+
     final tokenCtrl = TextEditingController(text: presetToken ?? '');
-    var selectedIndex = 3;
+    final apiKeyCtrl = TextEditingController();
+    var selectedPlanId = _plans
+        .firstWhere((plan) => plan.featured && !plan.unlimited,
+            orElse: () => _plans.first)
+        .id;
     var bandwidthMbps = 10.0;
 
     final ok = await showDialog<bool>(
@@ -119,24 +124,48 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  initialValue: selectedIndex,
+                TextField(
+                  controller: apiKeyCtrl,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.visiblePassword,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: S.adminApiKey,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    S.adminApiKeyHint,
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedPlanId,
                   decoration: InputDecoration(
                     labelText: S.planLabel,
                     border: const OutlineInputBorder(),
                   ),
-                  items: List.generate(_plans.length, (i) {
-                    final p = _plans[i];
-                    final label = p.unlimited
-                        ? '${p.name} · ${S.unlimited}'
-                        : '${p.name} · ${p.gb.toStringAsFixed(0)} Go';
-                    return DropdownMenuItem(
-                      value: i,
-                      child: Text(label, overflow: TextOverflow.ellipsis),
-                    );
-                  }),
-                  onChanged: (v) {
-                    if (v != null) setLocal(() => selectedIndex = v);
+                  items: _plans
+                      .map(
+                        (plan) => DropdownMenuItem<String>(
+                          value: plan.id,
+                          child: Text(
+                            '${plan.displayName} · ${plan.gbLabel} · ${plan.durationLabel} · ${plan.priceLabel}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) {
+                    if (value != null) {
+                      setLocal(() => selectedPlanId = value);
+                    }
                   },
                 ),
                 const SizedBox(height: 12),
@@ -148,14 +177,16 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   ),
                   items: _bwChoices
                       .map(
-                        (b) => DropdownMenuItem<double>(
-                          value: b,
-                          child: Text('${b.toStringAsFixed(0)} Mb/s'),
+                        (bandwidth) => DropdownMenuItem<double>(
+                          value: bandwidth,
+                          child: Text('${bandwidth.toStringAsFixed(0)} Mb/s'),
                         ),
                       )
                       .toList(),
-                  onChanged: (v) {
-                    if (v != null) setLocal(() => bandwidthMbps = v);
+                  onChanged: (value) {
+                    if (value != null) {
+                      setLocal(() => bandwidthMbps = value);
+                    }
                   },
                 ),
               ],
@@ -174,14 +205,28 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         ),
       ),
     );
-    if (ok != true) return;
+
     final token = tokenCtrl.text.trim();
-    if (token.isEmpty) return;
-    final plan = _plans[selectedIndex];
+    final adminApiKey = apiKeyCtrl.text.trim();
+    tokenCtrl.dispose();
+    apiKeyCtrl.dispose();
+    if (ok != true || !mounted) return;
+    if (token.isEmpty || adminApiKey.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.activationFailed)),
+      );
+      return;
+    }
+
+    final plan = _plans.firstWhere(
+      (candidate) => candidate.id == selectedPlanId,
+      orElse: () => _plans.first,
+    );
     final done = await AdminUserService.instance.activatePlan(
       token: token,
+      adminApiKey: adminApiKey,
       planName: plan.name,
-      gb: plan.unlimited ? 9999 : plan.gb,
+      gb: plan.unlimited ? 0 : plan.gb,
       days: plan.days,
       bandwidthMbps: bandwidthMbps,
     );
@@ -190,12 +235,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       SnackBar(
         content: Text(
           done
-              ? '${plan.name} · ${bandwidthMbps.toStringAsFixed(0)} Mb/s'
-              : S.exportFailed,
+              ? '${plan.displayName} · ${plan.priceLabel} · ${bandwidthMbps.toStringAsFixed(0)} Mb/s'
+              : S.activationFailed,
         ),
       ),
     );
-    await _loadUsers();
+    if (done) await _loadUsers();
   }
 
   @override

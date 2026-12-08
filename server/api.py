@@ -47,6 +47,7 @@ WG_SUBNET_PREFIX = os.environ.get("NKC_WG_SUBNET", "10.8.0")  # assigns .2 .. .2
 
 JWT_SECRET = os.environ.get("NKC_JWT_SECRET", "").strip() or secrets.token_hex(32)
 JWT_HOURS = int(os.environ.get("NKC_JWT_HOURS", "12"))
+ADMIN_API_KEY = os.environ.get("NKC_ADMIN_API_KEY", "").strip()
 ADMIN_USER = os.environ.get("NKC_ADMIN_USER", "nkc-agent").strip()
 ADMIN_PASS_HASH = os.environ.get("NKC_ADMIN_PASS_HASH", "").strip()
 # Bootstrap: if no hash set, derive from NKC_ADMIN_PASSWORD once (set only at first boot)
@@ -238,9 +239,16 @@ def rate_limit(request: Request) -> None:
     bucket.append(now)
 
 
-def require_admin_jwt(authorization: Optional[str] = Header(None)) -> dict[str, Any]:
+def require_admin_jwt(
+    authorization: Optional[str] = Header(None),
+    x_nkc_admin_key: Optional[str] = Header(None),
+) -> dict[str, Any]:
+    if x_nkc_admin_key is not None:
+        if not ADMIN_API_KEY or not hmac.compare_digest(x_nkc_admin_key, ADMIN_API_KEY):
+            raise HTTPException(status_code=401, detail="Invalid admin key")
+        return {"sub": "api-key", "role": "admin"}
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing admin JWT")
+        raise HTTPException(status_code=401, detail="Missing admin credentials")
     return verify_jwt(authorization[7:].strip())
 
 
@@ -413,15 +421,21 @@ def register(body: RegisterBody, request: Request, _: None = Depends(rate_limit)
     with db() as conn:
         row = conn.execute("SELECT * FROM users WHERE token=?", (token,)).fetchone()
         if row:
-            # Update public key if client reinstalled (old peer removed)
             old_pk = row["public_key"]
+            ip = row["ip"]
+            quota = float(row["quota_go"] or 0)
+            consumed = float(row["consumed_go"] or 0)
+            active = user_active(row) and (quota <= 0 or consumed < quota)
+            if active and not ip:
+                ip = allocate_ip(conn)
             if old_pk and old_pk != pubkey:
                 wg_remove_peer(old_pk)
-                # If was active, re-add with new key on same IP after activate
             conn.execute(
-                "UPDATE users SET public_key=?, updated_at=? WHERE token=?",
-                (pubkey, now, token),
+                "UPDATE users SET public_key=?, ip=?, updated_at=? WHERE token=?",
+                (pubkey, ip, now, token),
             )
+            if active and ip:
+                wg_set_peer(pubkey, ip)
             log_hist(conn, token, "register_update", "public key updated")
             return {"ok": True, "registered": True, "updated": True}
         conn.execute(
@@ -531,3 +545,92 @@ def admin_login(body: AdminLoginBody, request: Request, _: None = Depends(rate_l
         raise HTTPException(status_code=401, detail="Invalid credentials")
     token = issue_jwt(username)
     return {"access_token": token, "token_type": "bearer", "expires_in": JWT_HOURS * 3600}
+
+
+@app.post("/admin/activate")
+def admin_activate(
+    body: AdminActivateBody,
+    request: Request,
+    admin: dict[str, Any] = Depends(require_admin_jwt),
+    _: None = Depends(rate_limit),
+) -> dict[str, Any]:
+    token = normalize_token(body.token)
+    plan_name = body.plan_name.strip()
+    if not plan_name:
+        raise HTTPException(status_code=422, detail="Invalid plan name")
+
+    now = _utcnow()
+    activated_at = now.isoformat()
+    expires_at = (now + timedelta(days=body.days)).isoformat()
+    quota_go = float(body.quota_go)
+    bandwidth_mbps = float(body.bandwidth_mbps)
+
+    with db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE token=?", (token,)).fetchone()
+        ip = row["ip"] if row else None
+        public_key = row["public_key"] if row else None
+        if public_key and not ip:
+            ip = allocate_ip(conn)
+
+        if row:
+            conn.execute(
+                """UPDATE users SET ip=?, plan_name=?, quota_go=?, consumed_go=0,
+                   bandwidth_mbps=?, active=1, expires_at=?, activated_at=?, updated_at=?
+                   WHERE token=?""",
+                (
+                    ip,
+                    plan_name,
+                    quota_go,
+                    bandwidth_mbps,
+                    expires_at,
+                    activated_at,
+                    activated_at,
+                    token,
+                ),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO users(
+                   token, plan_name, quota_go, consumed_go, bandwidth_mbps, active,
+                   expires_at, activated_at, created_at, updated_at
+                   ) VALUES (?,?,?,0,?,1,?,?,?,?)""",
+                (
+                    token,
+                    plan_name,
+                    quota_go,
+                    bandwidth_mbps,
+                    expires_at,
+                    activated_at,
+                    activated_at,
+                    activated_at,
+                ),
+            )
+
+        if public_key and ip:
+            wg_set_peer(public_key, ip)
+        conn.execute(
+            """INSERT INTO recharges(
+               token, plan_name, quota_go, days, bandwidth_mbps, admin_user, created_at
+               ) VALUES (?,?,?,?,?,?,?)""",
+            (
+                token,
+                plan_name,
+                quota_go,
+                body.days,
+                bandwidth_mbps,
+                str(admin.get("sub", "admin"))[:128],
+                activated_at,
+            ),
+        )
+        log_hist(conn, token, "activate", f"{plan_name} · {body.days} days")
+
+    return {
+        "ok": True,
+        "token": token,
+        "plan_name": plan_name,
+        "quota_go": quota_go,
+        "consumed_go": 0,
+        "bandwidth_mbps": bandwidth_mbps,
+        "activated_at": activated_at,
+        "expires_at": expires_at,
+    }

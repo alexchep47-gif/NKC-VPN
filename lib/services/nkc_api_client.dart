@@ -58,6 +58,46 @@ class NkcApiClient {
     }
   }
 
+  Future<Map<String, dynamic>?> activatePlan({
+    required String adminApiKey,
+    required String token,
+    required String planName,
+    required double quotaGb,
+    required int days,
+    required double bandwidthMbps,
+  }) async {
+    final uri = _uri('/admin/activate');
+    final key = adminApiKey.trim();
+    if (uri == null || key.isEmpty) return null;
+
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+              'X-NKC-Admin-Key': key,
+            },
+            body: jsonEncode({
+              'token': token.trim().toUpperCase(),
+              'plan_name': planName.trim(),
+              'quota_go': quotaGb,
+              'days': days,
+              'bandwidth_mbps': bandwidthMbps,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode < 200 || response.statusCode >= 300) return null;
+      final decoded = jsonDecode(response.body);
+      return decoded is Map<String, dynamic> && decoded['ok'] == true
+          ? decoded
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>?> status(String token) async {
     final uri = _uri('/status', {'token': token.trim().toUpperCase()});
     if (uri == null) return null;

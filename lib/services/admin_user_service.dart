@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/app_strings.dart';
 import 'notification_service.dart';
+import 'nkc_api_client.dart';
 
 /// Utilisateur connu côté admin (registre local réel).
 class AdminUserRecord {
@@ -167,66 +168,86 @@ class AdminUserService {
     required String planName,
     required double gb,
     required int days,
+    required String adminApiKey,
     double? bandwidthMbps,
   }) async {
-    await load();
-    var u = find(token);
-    if (u == null) {
-      u = AdminUserRecord(token: token, createdAt: DateTime.now());
-      _users.add(u);
+    final normalizedToken = token.trim().toUpperCase();
+    if (normalizedToken.length < 4 ||
+        adminApiKey.trim().isEmpty ||
+        days < 1 ||
+        days > 365 ||
+        gb < 0) {
+      return false;
     }
-    if (u.revoked) return false;
 
-    final isUnlimited = planName.toUpperCase().contains('ILLIMIT') ||
-        planName.toUpperCase().contains('UNLIMIT') ||
-        gb <= 0 ||
-        gb >= 500;
-    // Store a high internal quota for unlimited so local remaining logic works;
-    // UI displays "Illimité" / "Unlimited" when plan name or value indicates it.
+    await load();
+    final existing = find(normalizedToken);
+    if (existing?.revoked == true) return false;
+
+    final effectiveBandwidthMbps = bandwidthMbps ?? 10;
+    final response = await NkcApiClient.instance.activatePlan(
+      adminApiKey: adminApiKey,
+      token: normalizedToken,
+      planName: planName,
+      quotaGb: gb,
+      days: days,
+      bandwidthMbps: effectiveBandwidthMbps,
+    );
+    if (response == null) return false;
+
+    final isUnlimited = gb == 0 ||
+        planName.toUpperCase().contains('ILLIMIT') ||
+        planName.toUpperCase().contains('UNLIMIT');
     final storedGb = isUnlimited ? 9999.0 : gb;
-
-    final exp = DateTime.now().add(Duration(days: days));
-    u.planName = planName;
-    u.planGb = storedGb;
-    u.planDays = days;
-    u.bandwidthMbps = bandwidthMbps;
-    u.expiresAt = exp;
-    u.activatedByAdmin = true;
+    final now = DateTime.now();
+    final expiresAt = DateTime.tryParse(response['expires_at'] as String? ?? '')
+            ?.toLocal() ??
+        now.add(Duration(days: days));
+    final activatedAt = response['activated_at'] as String?;
+    var user = existing;
+    if (user == null) {
+      user = AdminUserRecord(token: normalizedToken, createdAt: now);
+      _users.add(user);
+    }
+    user
+      ..planName = planName
+      ..planGb = storedGb
+      ..planDays = days
+      ..bandwidthMbps = effectiveBandwidthMbps
+      ..expiresAt = expiresAt
+      ..revoked = false
+      ..activatedByAdmin = true;
     await _persist();
 
-    final p = await SharedPreferences.getInstance();
-    final local = p.getString('nkc_token');
-    if (local == token) {
-      await p.setBool('nkc_has_plan', true);
-      await p.setDouble('nkc_remaining_gb', storedGb);
-      await p.setDouble('nkc_used_gb', 0);
-      await p.setDouble('nkc_total_gb', storedGb);
+    final prefs = await SharedPreferences.getInstance();
+    final localToken = prefs.getString('nkc_token')?.trim().toUpperCase();
+    if (localToken == normalizedToken) {
+      await prefs.setBool('nkc_has_plan', true);
+      await prefs.setDouble('nkc_remaining_gb', storedGb);
+      await prefs.setDouble('nkc_used_gb', 0);
+      await prefs.setDouble('nkc_total_gb', storedGb);
       final label =
-          '${exp.day.toString().padLeft(2, '0')}/${exp.month.toString().padLeft(2, '0')}/${exp.year}';
-      await p.setString('nkc_expires_at', label);
-      await p.setString('nkc_plan_name', planName);
-      await p.setBool('nkc_token_revoked', false);
-      if (bandwidthMbps != null) {
-        await p.setDouble('nkc_bandwidth_mbps', bandwidthMbps);
-      } else {
-        await p.remove('nkc_bandwidth_mbps');
-      }
+          '${expiresAt.day.toString().padLeft(2, '0')}/${expiresAt.month.toString().padLeft(2, '0')}/${expiresAt.year}';
+      await prefs.setString('nkc_expires_at', label);
+      await prefs.setString('nkc_plan_name', planName);
+      await prefs.setBool('nkc_token_revoked', false);
+      await prefs.setDouble('nkc_bandwidth_mbps', effectiveBandwidthMbps);
 
-      final hist = p.getStringList('nkc_recharge_history') ?? [];
+      final history = prefs.getStringList('nkc_recharge_history') ?? [];
       final gbPart = isUnlimited ? 'Unlimited' : '${gb.toStringAsFixed(0)} GB';
-      final bwPart = bandwidthMbps == null
-          ? 'BW n/a'
-          : 'BW ${bandwidthMbps.toStringAsFixed(0)} Mbps';
-      hist.insert(0, 'ADMIN · $planName · $gbPart · $days d · $bwPart · $label');
-      await p.setStringList('nkc_recharge_history', hist);
+      final bwPart = 'BW ${effectiveBandwidthMbps.toStringAsFixed(0)} Mbps';
+      history.insert(0, 'ADMIN · $planName · $gbPart · $days d · $bwPart · $label');
+      await prefs.setStringList('nkc_recharge_history', history);
 
-      await p.setBool('nkc_plan_just_activated', true);
+      if (activatedAt != null && activatedAt.isNotEmpty) {
+        await prefs.setString(
+          'nkc_last_activation_notified_$normalizedToken',
+          activatedAt,
+        );
+      }
       await NkcNotifications.instance.showPlanActivated(
         planName: planName,
-        gbLabel: S.formatGb(
-          storedGb,
-          unlimited: isUnlimited,
-        ),
+        gbLabel: S.formatGb(storedGb, unlimited: isUnlimited),
       );
     }
     return true;

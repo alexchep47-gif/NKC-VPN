@@ -5,7 +5,8 @@
 ## Security rules
 - Client **private key** is generated on the phone and **never** sent to the API, admin, or chat.
 - Server stores only `publicKey` + assigns `10.0.0.x/32`.
-- Admin auth = JWT from `POST /admin/login` (username `nkc-agent` by default).
+- Admin auth supports the JWT from `POST /admin/login` and the VPS `X-NKC-Admin-Key` for plan activation.
+- `deploy.sh` keeps the admin API key and JWT signing secret in root-only files and a mode-600 systemd environment file on the VPS; it prints the API key only when first generated. The systemd unit itself contains no secrets.
 - Prefer SSH key login; disable password auth on sshd.
 
 ## Routes
@@ -17,11 +18,7 @@
 | GET/POST | `/status` | — | plan + WireGuard config (no private key) |
 | POST | `/referral/register` | — | sponsor link |
 | POST | `/admin/login` | — | `{username,password}` → JWT |
-| POST | `/admin/activate` | JWT | assign IP + `wg set` + quota |
-| POST | `/admin/revoke` | JWT | `wg set peer remove` |
-| GET | `/admin/tokens` | JWT | list + transfer |
-| GET | `/admin/historique?token=` | JWT | history |
-| GET | `/admin/stats` | JWT | aggregates + `wg show transfer` |
+| POST | `/admin/activate` | JWT or `X-NKC-Admin-Key` | assign IP + `wg set` + quota |
 
 ### `/status` WireGuard payload (example)
 ```json

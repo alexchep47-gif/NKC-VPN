@@ -6,6 +6,7 @@ import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/admin_stats_service.dart';
 import '../services/settings_store.dart';
+import '../services/share_connection_service.dart';
 import '../theme/theme_controller.dart';
 import 'about_page.dart';
 import 'admin_dashboard.dart';
@@ -37,6 +38,18 @@ class _SettingsTabState extends State<SettingsTab> {
       S.isEn
           ? 'Hi! Try NKC VPN — 1 GB FREE for 24h. My code: ${widget.token}. Channel: $kChannel'
           : 'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h. Mon code : ${widget.token}. Chaîne : $kChannel',
+    );
+  }
+
+  Future<void> _openHotspotSettings() async {
+    final opened = await ShareConnectionService.instance.openHotspotSettings();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          opened ? S.hotspotSettingsOpened : S.hotspotSettingsUnavailable,
+        ),
+      ),
     );
   }
 
@@ -236,19 +249,12 @@ class _SettingsTabState extends State<SettingsTab> {
           Card(
             child: Column(
               children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.wifi_tethering, color: kGreen),
+                ListTile(
+                  leading: const Icon(Icons.wifi_tethering, color: kGreen),
                   title: Text(S.shareConnection),
-                  subtitle: Text(
-                    _store.shareOn ? S.shareOnLabel : 'OFF',
-                    style: TextStyle(fontSize: 12, color: muted),
-                  ),
-                  value: _store.shareOn,
-                  activeColor: kGreen,
-                  onChanged: (v) async {
-                    await _store.setShare(v);
-                    setState(() {});
-                  },
+                  subtitle: Text(S.hotspotOpenSettingsHint),
+                  trailing: const Icon(Icons.open_in_new),
+                  onTap: _openHotspotSettings,
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
