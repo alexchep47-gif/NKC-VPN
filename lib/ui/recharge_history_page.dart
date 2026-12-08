@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
 
 class RechargeHistoryPage extends StatefulWidget {
   const RechargeHistoryPage({super.key});
@@ -34,7 +35,7 @@ class _RechargeHistoryPageState extends State<RechargeHistoryPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Historique des recharges',
+          S.rechargeHistory,
           style: TextStyle(fontWeight: FontWeight.w800, color: titleColor),
         ),
       ),
@@ -43,7 +44,7 @@ class _RechargeHistoryPageState extends State<RechargeHistoryPage> {
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'Aucune recharge pour le moment.\nChoisis un forfait pour démarrer.',
+                  S.noRechargeYet,
                   textAlign: TextAlign.center,
                   style: TextStyle(color: muted, fontSize: 15),
                 ),
