@@ -7,24 +7,46 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
+import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.backend.Tunnel
+import com.wireguard.config.Config
+import java.io.ByteArrayInputStream
 
-/** Service natif persistant : le tunnel réel sera branché sur la configuration serveur. */
+/** Service VPN WireGuard persistant (foreground). */
 class NkcVpnService : VpnService() {
     companion object {
         const val ACTION_STOP = "com.nkcvpn.nkc_vpn.STOP"
+        const val EXTRA_CONFIG = "wg_config"
         var running: Boolean = false
             private set
         private const val CHANNEL_ID = "nkc_vpn_service"
         private const val NOTIFICATION_ID = 2001
+        private const val TAG = "NkcVpnService"
+    }
+
+    private var backend: GoBackend? = null
+    private val tunnel = object : Tunnel {
+        override fun getName(): String = "nkc"
+        override fun onStateChange(newState: Tunnel.State) {
+            Log.i(TAG, "tunnel state=$newState")
+            running = newState == Tunnel.State.UP
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        try {
+            backend = GoBackend(applicationContext)
+        } catch (e: Exception) {
+            Log.e(TAG, "GoBackend init failed", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stopTunnel()
             running = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -32,16 +54,40 @@ class NkcVpnService : VpnService() {
         }
 
         startForeground(NOTIFICATION_ID, buildNotification())
-        running = true
-        // START_STICKY garde le processus VPN vivant si l’application Flutter est
-        // retirée des récents ou si Android récupère temporairement sa mémoire.
-        // Le tunnel réseau ne doit être établi qu’après branchement d’un protocole
-        // et d’un endpoint valides dans la configuration NKC.
+        val conf = intent?.getStringExtra(EXTRA_CONFIG).orEmpty()
+        if (conf.isNotBlank()) {
+            startTunnel(conf)
+        } else {
+            running = true
+            Log.w(TAG, "Started without WG config — waiting")
+        }
         return START_STICKY
     }
 
-    override fun onDestroy() {
+    private fun startTunnel(confText: String) {
+        try {
+            val config = Config.parse(ByteArrayInputStream(confText.toByteArray(Charsets.UTF_8)))
+            val b = backend ?: GoBackend(applicationContext).also { backend = it }
+            b.setState(tunnel, Tunnel.State.UP, config)
+            running = true
+            Log.i(TAG, "WireGuard UP")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start WireGuard", e)
+            running = false
+        }
+    }
+
+    private fun stopTunnel() {
+        try {
+            backend?.setState(tunnel, Tunnel.State.DOWN, null)
+        } catch (e: Exception) {
+            Log.e(TAG, "stop tunnel", e)
+        }
         running = false
+    }
+
+    override fun onDestroy() {
+        stopTunnel()
         super.onDestroy()
     }
 
@@ -51,7 +97,7 @@ class NkcVpnService : VpnService() {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("NKC VPN")
-                .setContentText("Protection VPN active")
+                .setContentText("WireGuard actif")
                 .setSmallIcon(android.R.drawable.ic_secure)
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
@@ -60,7 +106,7 @@ class NkcVpnService : VpnService() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
                 .setContentTitle("NKC VPN")
-                .setContentText("Protection VPN active")
+                .setContentText("WireGuard actif")
                 .setSmallIcon(android.R.drawable.ic_secure)
                 .setOngoing(true)
                 .build()
