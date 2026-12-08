@@ -6,10 +6,11 @@ import '../services/admin_user_service.dart';
 import '../services/report_export_service.dart';
 
 class _AdminPlan {
-  const _AdminPlan(this.name, this.gb, this.days);
+  const _AdminPlan(this.name, this.gb, this.days, {this.unlimited = false});
   final String name;
   final double gb;
   final int days;
+  final bool unlimited;
 }
 
 class AdminDashboardPage extends StatefulWidget {
@@ -35,11 +36,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     _AdminPlan('NKC MOIS 30 Go', 30, 30),
     _AdminPlan('NKC MOIS 60 Go', 60, 30),
     _AdminPlan('NKC MOIS 100 Go', 100, 30),
-    _AdminPlan('NKC ILLIMITÉ', 150, 30),
+    _AdminPlan('NKC ILLIMITÉ', 0, 30, unlimited: true),
   ];
 
-  /// Valeurs de bande passante sélectionnables (Mb/s). null = illimitée.
-  static const _bwChoices = <double?>[null, 1, 2, 5, 10, 20, 50, 100];
+  /// Bande passante obligatoire (Mb/s) — pas d’option « illimitée ».
+  static const _bwChoices = <double>[1, 2, 5, 10, 20, 50, 100];
 
   @override
   void initState() {
@@ -57,11 +58,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     final active = _users.where((u) => u.isActive).length;
     final revoked = _users.where((u) => u.revoked).length;
     final buf = StringBuffer();
-    buf.writeln('NKC VPN — Rapport administrateur (données réelles locales)');
-    buf.writeln('Généré: ${DateTime.now().toIso8601String()}');
-    buf.writeln('Tokens enregistrés: ${_users.length}');
-    buf.writeln('Actifs: $active');
-    buf.writeln('Révoqués: $revoked');
+    buf.writeln('NKC VPN — Admin report');
+    buf.writeln('Generated: ${DateTime.now().toIso8601String()}');
+    buf.writeln('Tokens: ${_users.length}');
+    buf.writeln('Active: $active');
+    buf.writeln('Revoked: $revoked');
     buf.writeln('');
     buf.writeln(AdminUserService.instance.tokensReportCsv());
     return buf.toString();
@@ -72,7 +73,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     setState(() => _exporting = true);
     try {
       final body = _realReportBody();
-      const title = 'Rapport NKC VPN';
+      const title = 'NKC VPN Report';
       if (asPdf) {
         await ReportExportService.instance.sharePdf(title: title, body: body);
       } else {
@@ -81,7 +82,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Export impossible.')),
+        SnackBar(content: Text(S.exportFailed)),
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -92,8 +93,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Révoquer ce token ?'),
-        content: Text('Le token sera bloqué.\n\n${u.token}'),
+        title: Text(S.revokeToken),
+        content: Text('${S.tokenBlocked}\n\n${u.token}'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -102,7 +103,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red.shade600),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Révoquer'),
+            child: Text(S.revoke),
           ),
         ],
       ),
@@ -115,39 +116,39 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   Future<void> _activatePlanDialog({String? presetToken}) async {
     final tokenCtrl = TextEditingController(text: presetToken ?? '');
     var selectedIndex = 3;
-    double? bandwidthMbps;
+    var bandwidthMbps = 10.0;
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('Activer un forfait'),
+          title: Text(S.activatePlan),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: tokenCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Token utilisateur',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: S.userToken,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
                   initialValue: selectedIndex,
-                  decoration: const InputDecoration(
-                    labelText: 'Forfait',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: S.planLabel,
+                    border: const OutlineInputBorder(),
                   ),
                   items: List.generate(_plans.length, (i) {
                     final p = _plans[i];
+                    final label = p.unlimited
+                        ? '${p.name} · ${S.unlimited}'
+                        : '${p.name} · ${p.gb.toStringAsFixed(0)} Go';
                     return DropdownMenuItem(
                       value: i,
-                      child: Text(
-                        '${p.name} · ${p.gb.toStringAsFixed(0)} Go',
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      child: Text(label, overflow: TextOverflow.ellipsis),
                     );
                   }),
                   onChanged: (v) {
@@ -155,7 +156,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   },
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<double?>(
+                DropdownButtonFormField<double>(
                   initialValue: bandwidthMbps,
                   decoration: InputDecoration(
                     labelText: S.bandwidthLimit,
@@ -163,17 +164,15 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   ),
                   items: _bwChoices
                       .map(
-                        (b) => DropdownMenuItem<double?>(
+                        (b) => DropdownMenuItem<double>(
                           value: b,
-                          child: Text(
-                            b == null
-                                ? S.unlimitedBw
-                                : '${b.toStringAsFixed(0)} Mb/s',
-                          ),
+                          child: Text('${b.toStringAsFixed(0)} Mb/s'),
                         ),
                       )
                       .toList(),
-                  onChanged: (v) => setLocal(() => bandwidthMbps = v),
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => bandwidthMbps = v);
+                  },
                 ),
               ],
             ),
@@ -185,7 +184,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Activer'),
+              child: Text(S.activate),
             ),
           ],
         ),
@@ -198,7 +197,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     final done = await AdminUserService.instance.activatePlan(
       token: token,
       planName: plan.name,
-      gb: plan.gb,
+      gb: plan.unlimited ? 9999 : plan.gb,
       days: plan.days,
       bandwidthMbps: bandwidthMbps,
     );
@@ -207,8 +206,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       SnackBar(
         content: Text(
           done
-              ? 'Forfait « ${plan.name} » activé${bandwidthMbps == null ? '' : ' · ${bandwidthMbps!.toStringAsFixed(0)} Mb/s'}.'
-              : 'Échec activation.',
+              ? '${plan.name} · ${bandwidthMbps.toStringAsFixed(0)} Mb/s'
+              : S.exportFailed,
         ),
       ),
     );
@@ -223,7 +222,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Admin NKC', style: TextStyle(fontWeight: FontWeight.w800)),
+        title: Text(
+          'Admin NKC',
+          style: TextStyle(fontWeight: FontWeight.w800, color: titleColor),
+        ),
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _loadUsers),
         ],
@@ -233,10 +235,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 0, label: Text('Stats')),
-                ButtonSegment(value: 1, label: Text('Tokens')),
-                ButtonSegment(value: 2, label: Text('Actions')),
+              segments: [
+                ButtonSegment(value: 0, label: Text(S.isEn ? 'Stats' : 'Stats')),
+                ButtonSegment(value: 1, label: Text(S.isEn ? 'Tokens' : 'Tokens')),
+                ButtonSegment(value: 2, label: Text(S.isEn ? 'Actions' : 'Actions')),
               ],
               selected: {_section},
               onSelectionChanged: (s) => setState(() => _section = s.first),
@@ -259,7 +261,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                         children: [
                           Expanded(
                             child: _StatCard(
-                              label: 'Tokens locaux',
+                              label: S.localTokens,
                               value: '${_users.length}',
                               icon: Icons.vpn_key,
                             ),
@@ -267,7 +269,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: _StatCard(
-                              label: 'Actifs',
+                              label: S.activeUsers,
                               value: '$active',
                               icon: Icons.people,
                             ),
@@ -277,7 +279,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                       const SizedBox(height: 16),
                       FilledButton.icon(
                         onPressed: _exporting ? null : () => _export(asPdf: true),
-                        icon: const Icon(Icons.picture_as_pdf),
+                        icon: const Icon(Icons.description),
                         label: Text(S.downloadPdf),
                       ),
                       const SizedBox(height: 8),
@@ -312,7 +314,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           child: _users.isEmpty
               ? Center(
                   child: Text(
-                    'Aucun token local.',
+                    S.noLocalToken,
                     style: TextStyle(color: isDark ? kMutedDark : kMuted),
                   ),
                 )
@@ -323,7 +325,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   itemBuilder: (context, i) {
                     final u = _users[i];
                     final bw = u.bandwidthMbps == null
-                        ? S.unlimitedBw
+                        ? '—'
                         : '${u.bandwidthMbps!.toStringAsFixed(0)} Mb/s';
                     return Card(
                       child: ListTile(
@@ -336,10 +338,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                         ),
                         subtitle: Text(
                           u.revoked
-                              ? 'RÉVOQUÉ'
+                              ? S.revoked
                               : (u.isActive
-                                  ? '${u.planName ?? 'Forfait'} · $bw'
-                                  : (u.planName ?? 'Sans forfait')),
+                                  ? '${u.planName ?? S.planLabel} · $bw'
+                                  : (u.planName ?? S.noPlanShort)),
                           style: TextStyle(
                             color: u.revoked
                                 ? Colors.red
@@ -360,19 +362,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                             }
                           },
                           itemBuilder: (_) => [
-                            const PopupMenuItem(
+                            PopupMenuItem(
                               value: 'activate',
-                              child: Text('Activer forfait'),
+                              child: Text(S.activatePlan),
                             ),
                             if (!u.revoked)
-                              const PopupMenuItem(
+                              PopupMenuItem(
                                 value: 'revoke',
-                                child: Text('Révoquer'),
+                                child: Text(S.revoke),
                               ),
                             if (u.revoked)
-                              const PopupMenuItem(
+                              PopupMenuItem(
                                 value: 'unrevoke',
-                                child: Text('Lever révocation'),
+                                child: Text(S.unrevoke),
                               ),
                           ],
                         ),
@@ -390,7 +392,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          'Actions administrateur',
+          S.adminActions,
           style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
         ),
         const SizedBox(height: 12),
@@ -399,14 +401,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             children: [
               ListTile(
                 leading: const Icon(Icons.verified, color: kGreen),
-                title: const Text('Activer un forfait'),
+                title: Text(S.activatePlan),
                 subtitle: Text(S.bandwidthLimit),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _activatePlanDialog(),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.picture_as_pdf, color: kGreen),
+                leading: const Icon(Icons.description, color: kGreen),
                 title: Text(S.downloadPdf),
                 onTap: () => _export(asPdf: true),
               ),
