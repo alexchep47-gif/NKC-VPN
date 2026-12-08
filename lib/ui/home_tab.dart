@@ -33,6 +33,11 @@ class _HomeTabState extends State<HomeTab> {
   bool _vpnActionInProgress = false;
   Timer? _planPoll;
 
+  bool get _isUnlimitedPlan {
+    final n = (planName ?? '').toUpperCase();
+    return n.contains('ILLIMIT') || n.contains('UNLIMIT') || remainingGb >= 500;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -78,7 +83,7 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _evaluateQuotaNotifications() async {
-    if (!hasActivePlan) return;
+    if (!hasActivePlan || _isUnlimitedPlan) return;
     if (expiresAt != null) {
       try {
         final parts = expiresAt!.split('/');
@@ -154,6 +159,9 @@ class _HomeTabState extends State<HomeTab> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final titleColor = isDark ? Colors.white : kNightBlue;
     final bw = BandwidthMonitor.instance;
+    final remainingLabel = hasActivePlan
+        ? S.formatGb(remainingGb, unlimited: _isUnlimitedPlan)
+        : '—';
 
     return Scaffold(
       appBar: AppBar(
@@ -192,10 +200,10 @@ class _HomeTabState extends State<HomeTab> {
                   ],
                   const SizedBox(height: 8),
                   Text(
-                    hasActivePlan ? '${remainingGb.toStringAsFixed(1)} Go' : '—',
+                    remainingLabel,
                     style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: titleColor),
                   ),
-                  if (hasActivePlan) ...[
+                  if (hasActivePlan && !_isUnlimitedPlan) ...[
                     const SizedBox(height: 12),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
@@ -206,6 +214,13 @@ class _HomeTabState extends State<HomeTab> {
                         color: kGreen,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Text(
+                      expiresAt != null ? '${S.expiresOn} $expiresAt' : '',
+                      style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
+                    ),
+                  ],
+                  if (hasActivePlan && _isUnlimitedPlan) ...[
                     const SizedBox(height: 8),
                     Text(
                       expiresAt != null ? '${S.expiresOn} $expiresAt' : '',
@@ -258,14 +273,14 @@ class _HomeTabState extends State<HomeTab> {
           const SizedBox(height: 10),
           Card(
             child: ListTile(
-              title: Text('BEST SELLER 5 Go', style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
-              subtitle: Text('3 ${S.isEn ? 'days' : 'jours'} • 500 F'),
+              title: Text('BEST SELLER 5 ${S.dataUnit}', style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
+              subtitle: Text('${S.day(3)} • 500 F'),
               trailing: Icon(Icons.chevron_right, color: titleColor),
               onTap: () => showPlanConfirm(
                 context,
-                'BEST SELLER 5 Go',
+                'BEST SELLER 5 ${S.dataUnit}',
                 '500 F',
-                '3 jours',
+                S.day(3),
                 widget.token,
               ),
             ),
