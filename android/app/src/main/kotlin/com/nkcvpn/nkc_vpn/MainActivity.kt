@@ -14,6 +14,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "nkc.vpn/permissions"
         private const val REQUEST_VPN_PERMISSION = 4101
+        private const val ACTION_TETHER_SETTINGS = "android.settings.TETHER_SETTINGS"
     }
 
     private var pendingVpnPermissionResult: MethodChannel.Result? = null
@@ -66,7 +67,7 @@ class MainActivity : FlutterActivity() {
 
     private fun openHotspotSettings(): Boolean {
         val actions = listOf(
-            Settings.ACTION_TETHER_SETTINGS,
+            ACTION_TETHER_SETTINGS,
             Settings.ACTION_WIRELESS_SETTINGS,
             Settings.ACTION_SETTINGS,
         )
