@@ -47,7 +47,7 @@ jobs:
         run: flutter test
 
       - name: Build release APK (universal, Android 9+)
-        run: flutter build apk --release --build-name=2.5.7 --build-number=37
+        run: flutter build apk --release --build-name=2.5.8 --build-number=38
 
       - name: Verify and prepare APK
         run: |
@@ -58,8 +58,8 @@ jobs:
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
           aapt dump badging "$SRC" 2>/dev/null | grep -E "versionCode|versionName" || true
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.5.7.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.5.7.apk)
+          cp "$SRC" dist/NKC-VPN-v2.5.8.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.5.8.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
@@ -67,8 +67,8 @@ jobs:
       - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.5.7
-          path: dist/NKC-VPN-v2.5.7.apk
+          name: NKC-VPN-v2.5.8
+          path: dist/NKC-VPN-v2.5.8.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -76,21 +76,19 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.5.7
-          name: NKC VPN v2.5.7
+          tag_name: v2.5.8
+          name: NKC VPN v2.5.8
           body: |
-            NKC VPN 2.5.7 — Android 9+
+            NKC VPN 2.5.8 — Android 9+
 
-            - **Bande passante admin** : uniquement 1 / 2 / 5 / 10 / 20 / 50 / 100 Mb/s (plus d’option « illimitée »)
-            - **Forfait ILLIMITÉ** : affichage « Illimité » / « Unlimited » uniquement (plus de 150 Go)
-            - **Langue EN** : toutes les pages (Accueil, Forfaits, Partage, Paramètres, Admin, Légal, notifications…)
-            - **versionCode 37** : installation par-dessus les versions précédentes (même signature debug)
+            - **PDF admin** : vrai PDF A4 avec en-tête, résumé (tokens / actifs / révoqués), **tableau formaté** des tokens (forfait, Go, BW, expiration, état), filigrane / footer
+            - **Image rapport** : mise en page améliorée avec barre d’en-tête
+            - Préparation logo officiel (Drive)
 
-            **Installation / mise à jour**
-            1. Télécharge `NKC-VPN-v2.5.7.apk`
-            2. Ouvre le fichier **sans désinstaller** l’ancienne version
-            3. Si Android refuse encore : désinstalle uniquement l’ancienne, puis réinstalle
-          files: dist/NKC-VPN-v2.5.7.apk
+            **Installation**
+            1. Télécharge `NKC-VPN-v2.5.8.apk`
+            2. Installe par-dessus (versionCode 38)
+          files: dist/NKC-VPN-v2.5.8.apk
           draft: false
           prerelease: false
           make_latest: true
