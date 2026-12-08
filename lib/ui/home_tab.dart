@@ -7,7 +7,9 @@ import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/bandwidth_monitor.dart';
 import '../services/notification_service.dart';
+import '../services/session_sync_service.dart';
 import '../services/vpn_service.dart';
+import '../services/wg_keypair_service.dart';
 import 'bandwidth_wave.dart';
 import 'plan_confirm.dart';
 
@@ -42,10 +44,10 @@ class _HomeTabState extends State<HomeTab> {
   void initState() {
     super.initState();
     _vpnService.refresh();
-    _loadPlanState();
+    _refreshFromServer();
     _vpnService.addListener(_onVpnStateChanged);
     BandwidthMonitor.instance.addListener(_onBw);
-    _planPoll = Timer.periodic(const Duration(seconds: 4), (_) => _loadPlanState());
+    _planPoll = Timer.periodic(const Duration(seconds: 8), (_) => _refreshFromServer());
   }
 
   void _onBw() {
@@ -53,9 +55,7 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   void _onVpnStateChanged() {
-    if (mounted) {
-      setState(() => connected = _vpnService.isConnected);
-    }
+    if (mounted) setState(() => connected = _vpnService.isConnected);
   }
 
   @override
@@ -64,6 +64,11 @@ class _HomeTabState extends State<HomeTab> {
     _vpnService.removeListener(_onVpnStateChanged);
     BandwidthMonitor.instance.removeListener(_onBw);
     super.dispose();
+  }
+
+  Future<void> _refreshFromServer() async {
+    await SessionSyncService.instance.sync(widget.token);
+    await _loadPlanState();
   }
 
   Future<void> _loadPlanState() async {
@@ -126,23 +131,60 @@ class _HomeTabState extends State<HomeTab> {
       return;
     }
 
-    if (!hasActivePlan) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            S.isEn
-                ? 'No active plan. Choose a plan first.'
-                : 'Ton forfait est expiré ou absent. Choisis un forfait.',
-          ),
-        ),
-      );
-      return;
-    }
-
     setState(() => _vpnActionInProgress = true);
-
     try {
-      final started = await _vpnService.connect();
+      await SessionSyncService.instance.sync(widget.token);
+      await _loadPlanState();
+
+      if (!SessionSyncService.instance.canConnect && !hasActivePlan) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              S.isEn
+                  ? 'No active plan. Choose a plan first.'
+                  : 'Ton forfait est expiré ou absent. Choisis un forfait.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final priv = WgKeypairService.instance.privateKey;
+      if (priv == null || priv.isEmpty) {
+        await WgKeypairService.instance.loadOrCreate();
+      }
+      final privateKey = WgKeypairService.instance.privateKey;
+      if (privateKey == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              S.isEn
+                  ? 'Could not generate WireGuard keys on this device.'
+                  : 'Impossible de générer les clés WireGuard sur cet appareil.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final conf = SessionSyncService.instance.buildConfigFile(privateKey);
+      if (conf == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              S.isEn
+                  ? 'No tunnel config yet. Wait for admin activation.'
+                  : 'Pas encore de config tunnel. Attends l’activation admin.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final started = await _vpnService.connect(wgConfig: conf);
       if (started) {
         BandwidthMonitor.instance.start();
         await NkcNotifications.instance.showVpnStarted();
@@ -279,14 +321,17 @@ class _HomeTabState extends State<HomeTab> {
           const SizedBox(height: 10),
           Card(
             child: ListTile(
-              title: Text('BEST SELLER 5 ${S.dataUnit}', style: TextStyle(fontWeight: FontWeight.w700, color: titleColor)),
-              subtitle: Text('${S.day(3)} • 500 F'),
+              title: Text(
+                'BEST SELLER 5 ${S.dataUnit}',
+                style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
+              ),
+              subtitle: Text('${S.day(30)} • 500 F'),
               trailing: Icon(Icons.chevron_right, color: titleColor),
               onTap: () => showPlanConfirm(
                 context,
                 'BEST SELLER 5 ${S.dataUnit}',
                 '500 F',
-                S.day(3),
+                S.day(30),
                 widget.token,
               ),
             ),
