@@ -49,6 +49,6 @@ void main() {
     expect(find.text('TEST 1 Go OFFERT'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, -2000));
     await tester.pumpAndSettle();
-    expect(find.text('NKC ILLIMITÉ*'), findsOneWidget);
+    expect(find.text('NKC ILLIMITÉ'), findsOneWidget);
   });
 }
