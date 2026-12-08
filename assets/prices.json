@@ -8,7 +8,8 @@
       "price_fcfa": 0,
       "badge": "1 seule fois par appareil",
       "featured": true,
-      "is_free_test": true
+      "is_free_test": true,
+      "unlimited": false
     },
     {
       "id": "best_seller_5go",
@@ -18,7 +19,8 @@
       "price_fcfa": 500,
       "badge": "BEST SELLER",
       "featured": true,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "flash_1go",
@@ -28,7 +30,8 @@
       "price_fcfa": 100,
       "badge": null,
       "featured": false,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "flash_3go",
@@ -38,7 +41,8 @@
       "price_fcfa": 300,
       "badge": null,
       "featured": false,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "semaine_5go",
@@ -48,7 +52,8 @@
       "price_fcfa": 500,
       "badge": null,
       "featured": false,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "semaine_10go",
@@ -58,7 +63,8 @@
       "price_fcfa": 900,
       "badge": null,
       "featured": false,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "mois_15go",
@@ -68,7 +74,8 @@
       "price_fcfa": 2000,
       "badge": null,
       "featured": true,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "mois_30go",
@@ -78,7 +85,8 @@
       "price_fcfa": 3800,
       "badge": null,
       "featured": true,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "mois_60go",
@@ -88,7 +96,8 @@
       "price_fcfa": 5300,
       "badge": null,
       "featured": true,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "mois_100go",
@@ -98,17 +107,19 @@
       "price_fcfa": 8500,
       "badge": null,
       "featured": false,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": false
     },
     {
       "id": "illimite",
-      "name": "NKC ILLIMITÉ*",
-      "gb": 150,
+      "name": "NKC ILLIMITÉ",
+      "gb": 0,
       "days": 30,
       "price_fcfa": 12000,
-      "badge": "*150 Go max usage raisonnable, puis débit réduit",
+      "badge": null,
       "featured": false,
-      "is_free_test": false
+      "is_free_test": false,
+      "unlimited": true
     }
   ]
 }
