@@ -106,6 +106,20 @@ class S {
   static String get referralBadgeReached => isEn
       ? '1 GB badge: 5 referrals reached!'
       : 'Badge 1 Go : 5 parrainages atteints !';
+  static String get enterSponsorCode =>
+      isEn ? 'Enter your sponsor code' : 'Entrer le code de ton parrain';
+  static String get sponsorCodeHint =>
+      isEn ? 'Sponsor token' : 'Token du parrain';
+  static String get saveSponsorCode =>
+      isEn ? 'Save code' : 'Enregistrer le code';
+  static String get sponsorCodeSaved =>
+      isEn ? 'Sponsor code saved' : 'Code du parrain enregistré';
+  static String get sponsorCodeInvalid =>
+      isEn ? 'Enter a valid code different from yours.' : 'Entre un code valide différent du tien.';
+  static String get referralBonusReady =>
+      isEn ? 'Bonus ready' : 'Bonus disponible';
+  static String get getBonus => isEn ? 'Get' : 'Obtenir';
+  static String get bonusClaimed => isEn ? 'Bonus obtained' : 'Bonus obtenu';
   static String get localTokens => isEn ? 'Local tokens' : 'Tokens locaux';
   static String get activeUsers => isEn ? 'Active' : 'Actifs';
   static String get activatePlan => isEn ? 'Activate a plan' : 'Activer un forfait';

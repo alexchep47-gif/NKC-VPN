@@ -47,7 +47,7 @@ jobs:
         run: flutter test
 
       - name: Build release APK (universal, Android 9+)
-        run: flutter build apk --release --build-name=2.5.9 --build-number=39
+        run: flutter build apk --release --build-name=2.6.0 --build-number=40
 
       - name: Verify and prepare APK
         run: |
@@ -58,8 +58,8 @@ jobs:
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
           aapt dump badging "$SRC" 2>/dev/null | grep -E "versionCode|versionName" || true
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.5.9.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.5.9.apk)
+          cp "$SRC" dist/NKC-VPN-v2.6.0.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.6.0.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
@@ -67,8 +67,8 @@ jobs:
       - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.5.9
-          path: dist/NKC-VPN-v2.5.9.apk
+          name: NKC-VPN-v2.6.0
+          path: dist/NKC-VPN-v2.6.0.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -76,19 +76,24 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.5.9
-          name: NKC VPN v2.5.9
+          tag_name: v2.6.0
+          name: NKC VPN v2.6.0
           body: |
-            NKC VPN 2.5.9 — Android 9+
+            NKC VPN 2.6.0 — Android 9+
+
+            - Service VPN foreground persistant : quitter l’application ou changer d’onglet ne coupe plus le service natif
+            - Parrainage : saisie du code du parrain et bouton « Obtenir » uniquement après 5 validations
+            - Notification immédiate et affichage du forfait après activation admin locale
+            - Client d’activation durci : HTTPS obligatoire, timeout et validation des réponses
 
             - **PDF admin** : vrai PDF A4 avec en-tête, résumé (tokens / actifs / révoqués), **tableau formaté** des tokens (forfait, Go, BW, expiration, état), filigrane / footer
             - **Image rapport** : mise en page améliorée avec barre d’en-tête
             - Préparation logo officiel (Drive)
 
             **Installation**
-            1. Télécharge `NKC-VPN-v2.5.9.apk`
-            2. Installe par-dessus (versionCode 39)
-          files: dist/NKC-VPN-v2.5.9.apk
+            1. Télécharge `NKC-VPN-v2.6.0.apk`
+            2. Installe par-dessus (versionCode 40)
+          files: dist/NKC-VPN-v2.6.0.apk
           draft: false
           prerelease: false
           make_latest: true

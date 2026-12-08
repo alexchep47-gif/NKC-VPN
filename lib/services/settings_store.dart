@@ -11,6 +11,8 @@ class SettingsStore {
   static const _kLang = 'nkc_lang';
   static const _kReferrals = 'nkc_referral_count';
   static const _kBonusClaimed = 'nkc_referral_bonus_claimed';
+  static const _kSponsorCode = 'nkc_sponsor_code';
+  static const _kSponsorCodeSaved = 'nkc_sponsor_code_saved';
 
   bool shareOn = false;
   bool highPerf = true;
@@ -18,6 +20,8 @@ class SettingsStore {
   String language = 'fr'; // fr | en
   int referralCount = 0;
   bool bonusClaimed = false;
+  String? sponsorCode;
+  bool sponsorCodeSaved = false;
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -27,6 +31,8 @@ class SettingsStore {
     language = p.getString(_kLang) ?? 'fr';
     referralCount = p.getInt(_kReferrals) ?? 0;
     bonusClaimed = p.getBool(_kBonusClaimed) ?? false;
+    sponsorCode = p.getString(_kSponsorCode);
+    sponsorCodeSaved = p.getBool(_kSponsorCodeSaved) ?? sponsorCode != null;
   }
 
   Future<void> setShare(bool v) async {
@@ -53,18 +59,35 @@ class SettingsStore {
     await p.setString(_kLang, code);
   }
 
-  /// Parrainage : max 5, badge 1 Go une fois atteint.
+  /// Compteur de parrainage validé côté serveur : max 5.
   Future<void> recordReferral() async {
     if (bonusClaimed) return;
     if (referralCount >= 5) return;
     referralCount += 1;
     final p = await SharedPreferences.getInstance();
     await p.setInt(_kReferrals, referralCount);
-    if (referralCount >= 5) {
-      bonusClaimed = true;
-      await p.setBool(_kBonusClaimed, true);
-    }
   }
 
+  Future<bool> saveSponsorCode(String code, {required String ownToken}) async {
+    final normalized = code.trim().toUpperCase();
+    if (normalized.isEmpty || normalized == ownToken.trim().toUpperCase()) {
+      return false;
+    }
+    sponsorCode = normalized;
+    sponsorCodeSaved = true;
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kSponsorCode, normalized);
+    await p.setBool(_kSponsorCodeSaved, true);
+    return true;
+  }
+
+  Future<void> claimBonus() async {
+    if (referralCount < 5 || bonusClaimed) return;
+    bonusClaimed = true;
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_kBonusClaimed, true);
+  }
+
+  bool get referralBonusReady => referralCount >= 5 && !bonusClaimed;
   bool get hasReferralBadge => referralCount >= 5 || bonusClaimed;
 }

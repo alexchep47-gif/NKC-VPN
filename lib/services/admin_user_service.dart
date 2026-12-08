@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
+import 'notification_service.dart';
+
 /// Utilisateur connu côté admin (registre local réel).
 class AdminUserRecord {
   AdminUserRecord({
@@ -218,6 +221,13 @@ class AdminUserService {
       await p.setStringList('nkc_recharge_history', hist);
 
       await p.setBool('nkc_plan_just_activated', true);
+      await NkcNotifications.instance.showPlanActivated(
+        planName: planName,
+        gbLabel: S.formatGb(
+          storedGb,
+          unlimited: isUnlimited,
+        ),
+      );
     }
     return true;
   }

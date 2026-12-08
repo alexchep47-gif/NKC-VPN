@@ -20,8 +20,9 @@ Android 9+ · APK < 70 Mo.
 - Accueil = **Connecter** (1 action principale)
 - Forfaits officiels (BEST SELLER 5 Go / 3 jours / 500 F mis en avant)
 - Paramètres : token, partage, mode sombre, langue, support
-- Parrainage 5 amis = 1 Go
+- Parrainage : saisie du code du parrain, compteur validé 5/5 puis bouton « Obtenir »
 - Notifications (connexion, quota 50 %, expiration, mises à jour)
+- Le service VPN foreground reste actif quand l’application passe en arrière-plan ou change d’onglet
 
 ## Développement
 

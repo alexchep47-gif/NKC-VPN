@@ -20,7 +20,7 @@ class HomeTab extends StatefulWidget {
 }
 
 class _HomeTabState extends State<HomeTab> {
-  bool connected = false;
+  bool connected = VpnService.instance.isConnected;
   double remainingGb = 0;
   double usedGb = 0;
   double totalGb = 0;
@@ -29,7 +29,7 @@ class _HomeTabState extends State<HomeTab> {
   bool hasActivePlan = false;
   bool _quotaNotified = false;
   bool _expiredNotified = false;
-  final VpnService _vpnService = VpnService();
+  final VpnService _vpnService = VpnService.instance;
   bool _vpnActionInProgress = false;
   Timer? _planPoll;
 
@@ -41,7 +41,9 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void initState() {
     super.initState();
+    _vpnService.refresh();
     _loadPlanState();
+    _vpnService.addListener(_onVpnStateChanged);
     BandwidthMonitor.instance.addListener(_onBw);
     _planPoll = Timer.periodic(const Duration(seconds: 4), (_) => _loadPlanState());
   }
@@ -50,11 +52,17 @@ class _HomeTabState extends State<HomeTab> {
     if (mounted) setState(() {});
   }
 
+  void _onVpnStateChanged() {
+    if (mounted) {
+      setState(() => connected = _vpnService.isConnected);
+    }
+  }
+
   @override
   void dispose() {
     _planPoll?.cancel();
+    _vpnService.removeListener(_onVpnStateChanged);
     BandwidthMonitor.instance.removeListener(_onBw);
-    if (connected) BandwidthMonitor.instance.stop();
     super.dispose();
   }
 
@@ -79,17 +87,6 @@ class _HomeTabState extends State<HomeTab> {
       planName = name;
       hasActivePlan = active;
     });
-    if (just && active && name != null && name.isNotEmpty) {
-      await NkcNotifications.instance.showPlanActivated(
-        planName: name,
-        gbLabel: S.formatGb(
-          remaining,
-          unlimited: name.toUpperCase().contains('ILLIMIT') ||
-              name.toUpperCase().contains('UNLIMIT') ||
-              remaining >= 500,
-        ),
-      );
-    }
     await _evaluateQuotaNotifications();
   }
 
@@ -122,7 +119,8 @@ class _HomeTabState extends State<HomeTab> {
     if (_vpnActionInProgress) return;
 
     if (connected) {
-      setState(() => connected = false);
+      await _vpnService.disconnect();
+      if (mounted) setState(() => connected = false);
       BandwidthMonitor.instance.stop();
       await NkcNotifications.instance.showVpnStopped();
       return;
@@ -141,17 +139,14 @@ class _HomeTabState extends State<HomeTab> {
       return;
     }
 
-    setState(() {
-      connected = true;
-      _vpnActionInProgress = true;
-    });
-    BandwidthMonitor.instance.start();
-    await NkcNotifications.instance.showVpnStarted();
+    setState(() => _vpnActionInProgress = true);
 
     try {
-      final permissionGranted = await _vpnService.requestPermission();
-      if (!mounted) return;
-      if (!permissionGranted) {
+      final started = await _vpnService.connect();
+      if (started) {
+        BandwidthMonitor.instance.start();
+        await NkcNotifications.instance.showVpnStarted();
+      } else if (mounted) {
         setState(() => connected = false);
         BandwidthMonitor.instance.stop();
       }
