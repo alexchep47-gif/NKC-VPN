@@ -1,10 +1,10 @@
 class AppConfig {
   const AppConfig({
-    this.serverHost = '[À REMPLIR]',
-    this.serverPort = '[À REMPLIR]',
-    this.protocol = '[À REMPLIR]',
-    this.apiBaseUrl = '[À REMPLIR]',
-    this.apiKey = '[À REMPLIR]',
+    this.serverHost = '77.216.224.147',
+    this.serverPort = '51820',
+    this.protocol = 'wireguard',
+    this.apiBaseUrl = 'https://nkcvpn.duckdns.org',
+    this.apiKey = '',
   });
 
   final String serverHost;
@@ -29,7 +29,11 @@ class AppConfig {
     return list;
   }
 
-  bool get isComplete => missingKeys.isEmpty;
+  bool get isComplete =>
+      !_isMissing(serverHost) &&
+      !_isMissing(serverPort) &&
+      !_isMissing(protocol) &&
+      !_isMissing(apiBaseUrl);
 
   static bool _isMissing(String value) =>
       value.trim().isEmpty || value.contains('[À REMPLIR');
