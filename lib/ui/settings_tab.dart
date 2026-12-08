@@ -38,13 +38,63 @@ class _SettingsTabState extends State<SettingsTab> {
           ? 'Hi! Try NKC VPN — 1 GB FREE for 24h. My code: ${widget.token}. Channel: $kChannel'
           : 'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h. Mon code : ${widget.token}. Chaîne : $kChannel',
     );
-    await _store.recordReferral();
-    if (mounted) setState(() {});
-    if (_store.hasReferralBadge && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(S.referralBadgeReached)),
-      );
+  }
+
+  Future<void> _openReferralDialog() async {
+    final controller = TextEditingController(text: _store.sponsorCode ?? '');
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.referFriend),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(S.referSubtitle),
+            const SizedBox(height: 16),
+            TextField(
+              controller: controller,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(
+                labelText: S.enterSponsorCode,
+                hintText: S.sponsorCodeHint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'share'),
+            child: Text(S.inviteFriend),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: Text(S.saveSponsorCode),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || action == null) return;
+    if (action == 'share') {
+      await _inviteFriend();
+      return;
     }
+    final saved = await _store.saveSponsorCode(action, ownToken: widget.token);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(saved ? S.sponsorCodeSaved : S.sponsorCodeInvalid)),
+    );
+  }
+
+  Future<void> _claimReferralBonus() async {
+    await _store.claimBonus();
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(S.bonusClaimed)),
+    );
   }
 
   Future<void> _openAdminGate() async {
@@ -145,7 +195,12 @@ class _SettingsTabState extends State<SettingsTab> {
                   leading: const Icon(Icons.people_outline, color: kGreen),
                   title: Text(S.referFriend),
                   subtitle: Text(S.referSubtitle),
-                  trailing: _store.hasReferralBadge
+                  trailing: _store.referralBonusReady
+                      ? FilledButton(
+                          onPressed: _claimReferralBonus,
+                          child: Text(S.getBonus),
+                        )
+                      : _store.hasReferralBadge
                       ? Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -171,7 +226,7 @@ class _SettingsTabState extends State<SettingsTab> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                  onTap: _inviteFriend,
+                  onTap: _openReferralDialog,
                 ),
               ],
             ),
