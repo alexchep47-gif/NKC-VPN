@@ -54,30 +54,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     setState(() => _users = AdminUserService.instance.users);
   }
 
-  String _realReportBody() {
-    final active = _users.where((u) => u.isActive).length;
-    final revoked = _users.where((u) => u.revoked).length;
-    final buf = StringBuffer();
-    buf.writeln('NKC VPN — Admin report');
-    buf.writeln('Generated: ${DateTime.now().toIso8601String()}');
-    buf.writeln('Tokens: ${_users.length}');
-    buf.writeln('Active: $active');
-    buf.writeln('Revoked: $revoked');
-    buf.writeln('');
-    buf.writeln(AdminUserService.instance.tokensReportCsv());
-    return buf.toString();
-  }
-
   Future<void> _export({required bool asPdf}) async {
     if (_exporting) return;
     setState(() => _exporting = true);
     try {
-      final body = _realReportBody();
-      const title = 'NKC VPN Report';
       if (asPdf) {
-        await ReportExportService.instance.sharePdf(title: title, body: body);
+        await ReportExportService.instance.sharePdfFromUsers(users: _users);
       } else {
-        await ReportExportService.instance.shareImage(title: title, body: body);
+        await ReportExportService.instance.shareImageFromUsers(users: _users);
       }
     } catch (_) {
       if (!mounted) return;
