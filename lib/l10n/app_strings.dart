@@ -132,4 +132,14 @@ class S {
   static String get rightsReserved => isEn
       ? '© 2026 NKC VPN — All rights reserved'
       : '© 2026 NKC VPN — Tous droits réservés';
+
+  /// Unit label: GB (EN) / Go (FR)
+  static String get dataUnit => isEn ? 'GB' : 'Go';
+
+  /// Format remaining or plan size.
+  static String formatGb(double gb, {bool unlimited = false}) {
+    if (unlimited || gb >= 500) return unlimited;
+    final v = gb == gb.roundToDouble() ? gb.toInt().toString() : gb.toStringAsFixed(1);
+    return '$v $dataUnit';
+  }
 }
