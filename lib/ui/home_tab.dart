@@ -79,6 +79,17 @@ class _HomeTabState extends State<HomeTab> {
       planName = name;
       hasActivePlan = active;
     });
+    if (just && active && name != null && name.isNotEmpty) {
+      await NkcNotifications.instance.showPlanActivated(
+        planName: name,
+        gbLabel: S.formatGb(
+          remaining,
+          unlimited: name.toUpperCase().contains('ILLIMIT') ||
+              name.toUpperCase().contains('UNLIMIT') ||
+              remaining >= 500,
+        ),
+      );
+    }
     await _evaluateQuotaNotifications();
   }
 

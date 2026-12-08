@@ -2,8 +2,6 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'notification_service.dart';
-
 /// Utilisateur connu côté admin (registre local réel).
 class AdminUserRecord {
   AdminUserRecord({
@@ -219,10 +217,6 @@ class AdminUserService {
       hist.insert(0, 'ADMIN · $planName · $gbPart · $days d · $bwPart · $label');
       await p.setStringList('nkc_recharge_history', hist);
 
-      await NkcNotifications.instance.showPlanActivated(
-        planName: planName,
-        gbLabel: isUnlimited ? 'Unlimited' : '${gb.toStringAsFixed(0)} GB',
-      );
       await p.setBool('nkc_plan_just_activated', true);
     }
     return true;

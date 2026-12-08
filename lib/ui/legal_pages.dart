@@ -14,10 +14,10 @@ class TermsPage extends StatelessWidget {
 These Terms of Use govern your use of the NKC VPN application (“the App”), operated by the NKC Team.
 
 1. Service
-NKC VPN provides limited data access via plans sold or activated by authorised administrators. Connection quality depends on your network and available capacity.
+NKC VPN provides access through plans sold or activated by authorised administrators. Service availability depends on your network and the availability of the service.
 
 2. Account & token
-Each installation is identified by a personal token. You must not share, sell or misuse your token. Administrators may activate, limit bandwidth or revoke a token in case of abuse.
+Each installation is identified by a personal token. You must not share, sell or misuse your token. Administrators may activate or revoke a token in case of abuse.
 
 3. Acceptable use
 You agree not to use the App for illegal activity, network attacks, spam, or redistribution of the service beyond the sharing features provided in the App.
@@ -43,10 +43,10 @@ Last updated: December 2026.
 Les présentes Conditions d’utilisation régissent l’usage de l’application NKC VPN (« l’App »), éditée par l’équipe NKC.
 
 1. Service
-NKC VPN fournit un accès data limité via des forfaits vendus ou activés par des administrateurs autorisés. La qualité de connexion dépend de ton réseau et de la capacité disponible.
+NKC VPN fournit un accès via des forfaits vendus ou activés par des administrateurs autorisés. La disponibilité du service dépend de ton réseau et de la disponibilité du service.
 
 2. Compte et token
-Chaque installation est identifiée par un token personnel. Tu ne dois ni le vendre ni l’utiliser de façon abusive. Les administrateurs peuvent activer, limiter la bande passante ou révoquer un token en cas d’abus.
+Chaque installation est identifiée par un token personnel. Tu ne dois ni le vendre ni l’utiliser de façon abusive. Les administrateurs peuvent activer ou révoquer un token en cas d’abus.
 
 3. Usage acceptable
 Il est interdit d’utiliser l’App pour des activités illégales, des attaques réseau, du spam, ou pour redistribuer le service hors des fonctions de partage prévues dans l’App.

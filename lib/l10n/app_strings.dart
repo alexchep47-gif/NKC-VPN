@@ -74,7 +74,7 @@ class S {
       ? 'No live server data yet. Only real local records are shown.'
       : 'Pas encore de données serveur en direct. Seuls les enregistrements locaux réels s’affichent.';
   static String get downloadPdf => isEn ? 'Download report file' : 'Télécharger le fichier';
-  static String get downloadImage => isEn ? 'Download image' : 'Télécharger image';
+  static String get downloadImage => isEn ? 'Download image' : 'Télécharger l’image';
   static String get bandwidthLimit =>
       isEn ? 'Bandwidth limit (Mbps)' : 'Limite de bande passante (Mb/s)';
   static String get unlimited => isEn ? 'Unlimited' : 'Illimité';
@@ -96,8 +96,8 @@ class S {
       ? 'Send the request on WhatsApp'
       : 'Envoyer la demande sur WhatsApp';
   static String get supportIntro => isEn
-      ? 'A question or an issue? Contact a WhatsApp admin.'
-      : 'Une question ou un problème ? Contacte un admin WhatsApp.';
+      ? 'Have a question or an issue? Contact a WhatsApp administrator.'
+      : 'Une question ou un problème ? Contacte un administrateur WhatsApp.';
   static String get whatsappChannel =>
       isEn ? 'NKC VPN WhatsApp channel' : 'Chaîne WhatsApp NKC VPN';
   static String get noRechargeYet => isEn
@@ -118,7 +118,7 @@ class S {
   static String get noLocalToken => isEn ? 'No local token.' : 'Aucun token local.';
   static String get revoked => isEn ? 'REVOKED' : 'RÉVOQUÉ';
   static String get noPlanShort => isEn ? 'No plan' : 'Sans forfait';
-  static String get unrevoke => isEn ? 'Lift revocation' : 'Lever révocation';
+  static String get unrevoke => isEn ? 'Lift the revocation' : 'Lever la révocation';
   static String get exportFailed =>
       isEn ? 'Export failed.' : 'Export impossible.';
   static String get tokenBlocked =>

@@ -39,6 +39,26 @@ void main() {
     expect(token, matches(RegExp(r'^NKC-[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$')));
   });
 
+  testWidgets('an activated plan appears on the client home screen',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({
+      'nkc_token': 'NKC-123456',
+      'nkc_has_plan': true,
+      'nkc_plan_name': 'BEST SELLER 5 Go',
+      'nkc_remaining_gb': 5.0,
+      'nkc_used_gb': 0.0,
+      'nkc_total_gb': 5.0,
+      'nkc_expires_at': '11/12/2026',
+    });
+    await tester.pumpWidget(const NkcVpnApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('BEST SELLER 5 Go'), findsOneWidget);
+    expect(find.text('5 Go'), findsOneWidget);
+    expect(find.textContaining('Expire le'), findsOneWidget);
+  });
+
   testWidgets('forfaits are loaded from the official price grid',
       (WidgetTester tester) async {
     await tester.pumpWidget(
