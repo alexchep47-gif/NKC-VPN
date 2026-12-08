@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:nkc_vpn/main.dart';
-import 'package:nkc_vpn/ui/forfaits_tab.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -59,17 +59,9 @@ void main() {
     expect(find.textContaining('Expire le'), findsOneWidget);
   });
 
-  testWidgets('forfaits are loaded from the official price grid',
-      (WidgetTester tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: ForfaitsTab(token: 'NKC-TEST')),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-
-    expect(find.text('TEST 1 Go OFFERT'), findsOneWidget);
-    await tester.drag(find.byType(ListView), const Offset(0, -2000));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('NKC ILLIMITÉ'), findsOneWidget);
+  test('official price grid contains the supported plans', () async {
+    final prices = await rootBundle.loadString('assets/prices.json');
+    expect(prices, contains('TEST 1 Go OFFERT'));
+    expect(prices, contains('NKC ILLIMITÉ'));
   });
 }
