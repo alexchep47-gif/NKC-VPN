@@ -28,21 +28,26 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
     final content = await rootBundle.loadString('assets/prices.json');
     final data = jsonDecode(content) as Map<String, dynamic>;
     final rawPlans = data['plans'] as List<dynamic>? ?? const [];
-    final plans = rawPlans
+    return rawPlans
         .map((item) => _PricePlan.fromJson(item as Map<String, dynamic>))
         .toList();
-    plans.sort((a, b) {
-      final aBest = (a.badge ?? '').toUpperCase().contains('BEST');
-      final bBest = (b.badge ?? '').toUpperCase().contains('BEST');
-      if (aBest && !bBest) return -1;
-      if (!aBest && bBest) return 1;
-      return 0;
-    });
-    return plans;
   }
 
   void _retry() {
     setState(() => _plansFuture = _loadPlans());
+  }
+
+  List<_PricePlan> _section(List<_PricePlan> all, String kind) {
+    switch (kind) {
+      case 'daily':
+        return all.where((p) => p.days <= 3).toList();
+      case 'weekly':
+        return all.where((p) => p.days > 3 && p.days <= 7).toList();
+      case 'monthly':
+        return all.where((p) => p.days > 7).toList();
+      default:
+        return all;
+    }
   }
 
   @override
@@ -72,82 +77,113 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
                   children: [
                     Text(S.plansUnavailable, textAlign: TextAlign.center),
                     const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: _retry,
-                      child: Text(S.retry),
-                    ),
+                    OutlinedButton(onPressed: _retry, child: Text(S.retry)),
                   ],
                 ),
               ),
             );
           }
 
-          final plans = snapshot.data!;
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: plans.length,
-            itemBuilder: (context, i) {
-              final plan = plans[i];
-              final isBest =
-                  (plan.badge ?? '').toUpperCase().contains('BEST');
-              return Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                elevation: isBest ? 4 : 2,
-                child: ListTile(
-                  title: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          plan.displayName,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: titleColor,
-                          ),
-                        ),
+          final all = snapshot.data!;
+          final sections = <(String, List<_PricePlan>)>[
+            (S.isEn ? 'Daily' : 'Journaliers', _section(all, 'daily')),
+            (S.isEn ? 'Weekly' : 'Hebdomadaires', _section(all, 'weekly')),
+            (S.isEn ? 'Monthly' : 'Mensuels', _section(all, 'monthly')),
+          ];
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              for (final (title, plans) in sections)
+                if (plans.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 8, top: 8),
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                        color: titleColor,
+                        letterSpacing: 0.3,
                       ),
-                      if (plan.badge != null &&
-                          plan.badge!.isNotEmpty &&
-                          !plan.unlimited)
-                        Container(
-                          constraints: const BoxConstraints(maxWidth: 130),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: kGreen.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            plan.badge!,
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
-                            style: const TextStyle(
-                              color: kGreen,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
-                  subtitle: Text(
-                    '${plan.gbLabel} • ${plan.durationLabel} • ${plan.priceLabel}',
-                    style: TextStyle(color: isDark ? kMutedDark : kMuted),
-                  ),
-                  trailing: Icon(Icons.chevron_right, color: titleColor),
-                  onTap: () => showPlanConfirm(
-                    context,
-                    plan.displayName,
-                    plan.priceLabel,
-                    plan.durationLabel,
-                    widget.token,
-                  ),
-                ),
-              );
-            },
+                  ...plans.map((plan) => _PlanCard(
+                        plan: plan,
+                        titleColor: titleColor,
+                        isDark: isDark,
+                        token: widget.token,
+                      )),
+                ],
+            ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({
+    required this.plan,
+    required this.titleColor,
+    required this.isDark,
+    required this.token,
+  });
+
+  final _PricePlan plan;
+  final Color titleColor;
+  final bool isDark;
+  final String token;
+
+  @override
+  Widget build(BuildContext context) {
+    final isBest = (plan.badge ?? '').toUpperCase().contains('BEST');
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: isBest ? 4 : 2,
+      child: ListTile(
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                plan.displayName,
+                style: TextStyle(fontWeight: FontWeight.w700, color: titleColor),
+              ),
+            ),
+            if (plan.badge != null && plan.badge!.isNotEmpty && !plan.unlimited)
+              Container(
+                constraints: const BoxConstraints(maxWidth: 130),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: kGreen.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  plan.badge!,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    color: kGreen,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        subtitle: Text(
+          '${plan.gbLabel} • ${plan.durationLabel} • ${plan.priceLabel}',
+          style: TextStyle(color: isDark ? kMutedDark : kMuted),
+        ),
+        trailing: Icon(Icons.chevron_right, color: titleColor),
+        onTap: () => showPlanConfirm(
+          context,
+          plan.displayName,
+          plan.priceLabel,
+          plan.durationLabel,
+          token,
+        ),
       ),
     );
   }
@@ -188,8 +224,6 @@ class _PricePlan {
   }
 
   String get durationLabel => S.day(days);
-
-  /// Pure "Illimité" / "Unlimited" — no 150 Go or other volume.
   String get gbLabel => S.formatGb(gb, unlimited: unlimited);
 
   String get priceLabel {
