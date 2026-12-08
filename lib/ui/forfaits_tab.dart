@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
 import 'plan_confirm.dart';
 
 class ForfaitsTab extends StatefulWidget {
@@ -30,7 +31,6 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
     final plans = rawPlans
         .map((item) => _PricePlan.fromJson(item as Map<String, dynamic>))
         .toList();
-    // BEST SELLER en premier (Von Restorff / Hick)
     plans.sort((a, b) {
       final aBest = (a.badge ?? '').toUpperCase().contains('BEST');
       final bBest = (b.badge ?? '').toUpperCase().contains('BEST');
@@ -53,7 +53,7 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Forfaits',
+          S.plans,
           style: TextStyle(fontWeight: FontWeight.w800, color: titleColor),
         ),
       ),
@@ -70,14 +70,11 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text(
-                      'Les forfaits ne sont pas disponibles pour le moment.',
-                      textAlign: TextAlign.center,
-                    ),
+                    Text(S.plansUnavailable, textAlign: TextAlign.center),
                     const SizedBox(height: 12),
                     OutlinedButton(
                       onPressed: _retry,
-                      child: const Text('Réessayer'),
+                      child: Text(S.retry),
                     ),
                   ],
                 ),
@@ -101,14 +98,16 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
                     children: [
                       Expanded(
                         child: Text(
-                          plan.name,
+                          plan.displayName,
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
                             color: titleColor,
                           ),
                         ),
                       ),
-                      if (plan.badge != null && plan.badge!.isNotEmpty)
+                      if (plan.badge != null &&
+                          plan.badge!.isNotEmpty &&
+                          !plan.unlimited)
                         Container(
                           constraints: const BoxConstraints(maxWidth: 130),
                           padding: const EdgeInsets.symmetric(
@@ -139,7 +138,7 @@ class _ForfaitsTabState extends State<ForfaitsTab> {
                   trailing: Icon(Icons.chevron_right, color: titleColor),
                   onTap: () => showPlanConfirm(
                     context,
-                    plan.name,
+                    plan.displayName,
                     plan.priceLabel,
                     plan.durationLabel,
                     widget.token,
@@ -161,15 +160,18 @@ class _PricePlan {
     required this.days,
     required this.priceFcfa,
     required this.badge,
+    required this.unlimited,
   });
 
   factory _PricePlan.fromJson(Map<String, dynamic> json) {
+    final unlimited = json['unlimited'] as bool? ?? false;
     return _PricePlan(
-      name: json['name'] as String? ?? 'Forfait NKC VPN',
+      name: json['name'] as String? ?? 'NKC VPN',
       gb: (json['gb'] as num?)?.toDouble() ?? 0,
       days: (json['days'] as num?)?.toInt() ?? 0,
       priceFcfa: (json['price_fcfa'] as num?)?.toInt() ?? 0,
       badge: json['badge'] as String?,
+      unlimited: unlimited,
     );
   }
 
@@ -178,14 +180,22 @@ class _PricePlan {
   final int days;
   final int priceFcfa;
   final String? badge;
+  final bool unlimited;
 
-  String get durationLabel => days == 1 ? '1 jour' : '$days jours';
+  String get displayName {
+    if (unlimited) return S.isEn ? 'NKC UNLIMITED' : 'NKC ILLIMITÉ';
+    return name;
+  }
 
-  String get gbLabel =>
-      gb == gb.roundToDouble() ? '${gb.toInt()} Go' : '$gb Go';
+  String get durationLabel => S.day(days);
+
+  String get gbLabel {
+    if (unlimited) return S.unlimited;
+    return gb == gb.roundToDouble() ? '${gb.toInt()} Go' : '$gb Go';
+  }
 
   String get priceLabel {
-    if (priceFcfa == 0) return 'Gratuit';
+    if (priceFcfa == 0) return S.free;
     final digits = priceFcfa.toString();
     final grouped = digits.replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
