@@ -36,6 +36,7 @@ migrate_working_dir/
 # NKC VPN configuration and secrets
 .env
 lib/config/generated_config.dart
+android/app/libs/libXray.aar
 *.keystore
 *.jks
 

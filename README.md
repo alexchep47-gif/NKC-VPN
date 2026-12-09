@@ -1,6 +1,6 @@
 # NKC VPN
 
-Client Android **NKC VPN** — connexion, forfaits, partage et parrainage.
+Client Android **NKC VPN** — Xray VLESS + REALITY, forfaits administrés côté serveur.
 
 **Site :** [https://alexchep47-gif.github.io/NKC-VPN/](https://alexchep47-gif.github.io/NKC-VPN/)  
 **Dernière APK :** [Releases / Latest](https://github.com/alexchep47-gif/NKC-VPN/releases/latest)
@@ -17,6 +17,10 @@ Android 9+ · APK < 70 Mo.
 
 ## Fonctionnalités
 
+- Tunnel Android Xray via `VpnService` et libXray; connexion sur le réseau data ou Wi‑Fi déjà disponible
+- Session client liée à un appareil; forfaits et quotas décidés par le serveur
+- Deux comptes administrateur distincts avec les mêmes droits de gestion
+- Activation, révocation, renouvellement, réinitialisation d’appareil, statistiques et fréquence de comptage administrables
 - Accueil = **Connecter** (1 action principale)
 - Forfaits officiels (BEST SELLER 5 Go / 3 jours / 500 F mis en avant)
 - Paramètres : token, partage, mode sombre, langue, support
@@ -27,13 +31,15 @@ Android 9+ · APK < 70 Mo.
 
 ```bash
 flutter pub get
-dart run tool/generate_config.dart
-flutter analyze
+dart run tool/prepare_assets.dart
+flutter analyze --no-fatal-infos --no-fatal-warnings
 flutter test
-flutter build apk --release
+python3 -m unittest discover -s server -p 'test_*.py'
 ```
 
-Secrets et placeholders : voir `.env.example`. Ne jamais committer `.env`.
+`.env.example` décrit uniquement les variables privées du backend VPS. Ne jamais committer `.env`, les identifiants admin en clair, les secrets JWT ou l’AAR libXray. La CI télécharge l’AAR officiel et contrôle son SHA-256 avant de compiler l’APK.
+
+Le workflow GitHub Actions valide et dépose un artefact candidat. Il ne crée pas de release et ne modifie pas le tag historique `v2.5.9`. Le tunnel n’est considéré comme validé qu’après un build Android vert et un essai réel sur appareil.
 
 ## GitHub Pages
 

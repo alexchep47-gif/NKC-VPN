@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
 import '../l10n/app_strings.dart';
+import '../services/admin_stats_service.dart';
 import '../services/admin_user_service.dart';
+import '../services/nkc_api_client.dart';
 import '../services/report_export_service.dart';
 
 class _AdminPlan {
@@ -23,7 +25,10 @@ class AdminDashboardPage extends StatefulWidget {
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
   int _section = 0;
   bool _exporting = false;
+  bool _loading = false;
   List<AdminUserRecord> _users = const [];
+  AdminStats? _stats;
+  int _quotaSyncSeconds = 60;
 
   static const _plans = <_AdminPlan>[
     _AdminPlan('TEST 1 Go', 1, 1),
@@ -48,10 +53,35 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     _loadUsers();
   }
 
+  @override
+  void dispose() {
+    AdminStatsService.instance.logout();
+    AdminUserService.instance.clear();
+    super.dispose();
+  }
+
   Future<void> _loadUsers() async {
-    await AdminUserService.instance.load();
-    if (!mounted) return;
-    setState(() => _users = AdminUserService.instance.users);
+    if (_loading) return;
+    setState(() => _loading = true);
+    try {
+      await AdminUserService.instance.load();
+      final stats = await AdminStatsService.instance.loadStats();
+      final syncSeconds = await AdminStatsService.instance.loadQuotaSyncSeconds();
+      if (!mounted) return;
+      setState(() {
+        _users = AdminUserService.instance.users;
+        _stats = stats;
+        _quotaSyncSeconds = syncSeconds;
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString())),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _export({required bool asPdf}) async {
@@ -93,12 +123,51 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       ),
     );
     if (ok != true) return;
-    await AdminUserService.instance.revokeToken(u.token);
-    await _loadUsers();
+    try {
+      await AdminUserService.instance.revokeToken(u.id);
+      await _loadUsers();
+    } on NkcApiException catch (error) {
+      _showAdminError(error.message);
+    }
   }
 
-  Future<void> _activatePlanDialog({String? presetToken}) async {
-    final tokenCtrl = TextEditingController(text: presetToken ?? '');
+  Future<void> _confirmResetDevice(AdminUserRecord user) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.isEn ? 'Reset device binding?' : 'Réinitialiser l’appareil ?'),
+        content: Text(S.isEn
+            ? 'This will disconnect the currently bound device. The account can bind to another device at next login.'
+            : 'Cela déconnectera l’appareil associé. Le compte pourra être lié à un autre appareil lors de sa prochaine connexion.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.enter)),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await AdminUserService.instance.resetDevice(user.id);
+      await _loadUsers();
+    } on NkcApiException catch (error) {
+      _showAdminError(error.message);
+    }
+  }
+
+  void _showAdminError(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  void _logoutAdmin() {
+    AdminStatsService.instance.logout();
+    AdminUserService.instance.clear();
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+  }
+
+  Future<void> _activatePlanDialog({AdminUserRecord? preset}) async {
+    final tokenCtrl = TextEditingController();
     var selectedIndex = 3;
     var bandwidthMbps = 10.0;
 
@@ -111,13 +180,16 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: tokenCtrl,
-                  decoration: InputDecoration(
-                    labelText: S.userToken,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
+                if (preset == null)
+                  TextField(
+                    controller: tokenCtrl,
+                    decoration: InputDecoration(
+                      labelText: S.userToken,
+                      border: const OutlineInputBorder(),
+                    ),
+                  )
+                else
+                  Text('${S.userToken} : ${preset.token}'),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
                   initialValue: selectedIndex,
@@ -174,17 +246,24 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         ),
       ),
     );
-    if (ok != true) return;
     final token = tokenCtrl.text.trim();
-    if (token.isEmpty) return;
+    tokenCtrl.dispose();
+    if (ok != true) return;
+    if (preset == null && token.isEmpty) return;
     final plan = _plans[selectedIndex];
-    final done = await AdminUserService.instance.activatePlan(
-      token: token,
-      planName: plan.name,
-      gb: plan.unlimited ? 9999 : plan.gb,
-      days: plan.days,
-      bandwidthMbps: bandwidthMbps,
-    );
+    var done = false;
+    try {
+      done = await AdminUserService.instance.activatePlan(
+        token: preset == null ? token : null,
+        tokenId: preset?.id,
+        planName: plan.name,
+        gb: plan.unlimited ? 9999 : plan.gb,
+        days: plan.days,
+        bandwidthMbps: bandwidthMbps,
+      );
+    } on NkcApiException catch (error) {
+      _showAdminError(error.message);
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -202,7 +281,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final titleColor = isDark ? Colors.white : kNightBlue;
-    final active = _users.where((u) => u.isActive).length;
+    final active = _stats?.activeUsers ?? _users.where((u) => u.isActive).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -211,6 +290,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           style: TextStyle(fontWeight: FontWeight.w800, color: titleColor),
         ),
         actions: [
+          IconButton(
+            tooltip: S.isEn ? 'Log out' : 'Déconnexion admin',
+            icon: const Icon(Icons.logout),
+            onPressed: _logoutAdmin,
+          ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _loadUsers),
         ],
       ),
@@ -234,7 +318,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     padding: const EdgeInsets.all(16),
                     children: [
                       Text(
-                        S.noServerData,
+                        S.isEn ? 'Live server usage' : 'Utilisation réelle du serveur',
                         style: TextStyle(
                           color: isDark ? kMutedDark : kMuted,
                           fontSize: 12,
@@ -245,8 +329,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                         children: [
                           Expanded(
                             child: _StatCard(
-                              label: S.localTokens,
-                              value: '${_users.length}',
+                              label: S.isEn ? 'Server accounts' : 'Comptes serveur',
+                              value: '${_stats?.totalUsers ?? _users.length}',
                               icon: Icons.vpn_key,
                             ),
                           ),
@@ -259,6 +343,31 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _StatCard(
+                              label: S.isEn ? 'GB today' : 'Go aujourd’hui',
+                              value: (_stats?.gbConsumedToday ?? 0).toStringAsFixed(2),
+                              icon: Icons.south,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _StatCard(
+                              label: S.isEn ? 'GB this week' : 'Go cette semaine',
+                              value: (_stats?.gbConsumedWeek ?? 0).toStringAsFixed(2),
+                              icon: Icons.data_usage,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${S.isEn ? 'Quota sync' : 'Sync quotas'} : ${_stats?.quotaSyncSeconds ?? _quotaSyncSeconds} s',
+                        style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 12),
                       ),
                       const SizedBox(height: 16),
                       FilledButton.icon(
@@ -337,12 +446,18 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           onSelected: (v) async {
                             if (v == 'revoke') await _confirmRevoke(u);
                             if (v == 'unrevoke') {
-                              await AdminUserService.instance
-                                  .unrevokeToken(u.token);
-                              await _loadUsers();
+                              try {
+                                await AdminUserService.instance.unrevokeToken(u.id);
+                                await _loadUsers();
+                              } on NkcApiException catch (error) {
+                                _showAdminError(error.message);
+                              }
+                            }
+                            if (v == 'reset-device') {
+                              await _confirmResetDevice(u);
                             }
                             if (v == 'activate') {
-                              await _activatePlanDialog(presetToken: u.token);
+                              await _activatePlanDialog(preset: u);
                             }
                           },
                           itemBuilder: (_) => [
@@ -360,6 +475,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                                 value: 'unrevoke',
                                 child: Text(S.unrevoke),
                               ),
+                            PopupMenuItem(
+                              value: 'reset-device',
+                              child: Text(S.isEn ? 'Reset device binding' : 'Réinitialiser l’appareil'),
+                            ),
                           ],
                         ),
                       ),
@@ -392,6 +511,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               ),
               const Divider(height: 1),
               ListTile(
+                leading: const Icon(Icons.timer_outlined, color: kGreen),
+                title: Text(S.isEn ? 'Quota sync frequency' : 'Fréquence de synchronisation'),
+                subtitle: Text('$_quotaSyncSeconds s'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _setQuotaSyncFrequency,
+              ),
+              const Divider(height: 1),
+              ListTile(
                 leading: const Icon(Icons.description, color: kGreen),
                 title: Text(S.downloadPdf),
                 onTap: () => _export(asPdf: true),
@@ -407,6 +534,45 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _setQuotaSyncFrequency() async {
+    var selected = _quotaSyncSeconds;
+    final value = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(S.isEn ? 'Quota sync frequency' : 'Fréquence de synchronisation'),
+          content: DropdownButtonFormField<int>(
+            initialValue: selected,
+            items: [10, 30, 60, 120, 300, 600, 1800, 3600]
+                .map((seconds) => DropdownMenuItem(value: seconds, child: Text('$seconds s')))
+                .toList(),
+            onChanged: (seconds) {
+              if (seconds != null) setLocal(() => selected = seconds);
+            },
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.cancel)),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, selected),
+              child: Text(S.isEn ? 'Save' : 'Enregistrer'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (value == null) return;
+    try {
+      final saved = await AdminStatsService.instance.updateQuotaSyncSeconds(value);
+      if (!mounted) return;
+      setState(() => _quotaSyncSeconds = saved);
+      await _loadUsers();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
   }
 }
 

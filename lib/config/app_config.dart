@@ -1,31 +1,18 @@
 class AppConfig {
   const AppConfig({
-    this.serverHost = '[À REMPLIR]',
-    this.serverPort = '[À REMPLIR]',
-    this.protocol = '[À REMPLIR]',
-    this.apiBaseUrl = '[À REMPLIR]',
-    this.apiKey = '[À REMPLIR]',
+    this.apiBaseUrl = const String.fromEnvironment(
+      'NKC_API_BASE_URL',
+      defaultValue: 'https://nkcvpn.duckdns.org:8443',
+    ),
   });
 
-  final String serverHost;
-  final String serverPort;
-  final String protocol;
   final String apiBaseUrl;
-  final String apiKey;
 
-  bool get canConnect =>
-      !_isMissing(serverHost) &&
-      !_isMissing(serverPort) &&
-      !_isMissing(protocol) &&
-      !_isMissing(apiBaseUrl);
+  bool get canConnect => !_isMissing(apiBaseUrl);
 
   List<String> get missingKeys {
     final list = <String>[];
-    if (_isMissing(serverHost)) list.add('NKC_SERVER_HOST');
-    if (_isMissing(serverPort)) list.add('NKC_SERVER_PORT');
-    if (_isMissing(protocol)) list.add('NKC_PROTOCOL');
     if (_isMissing(apiBaseUrl)) list.add('NKC_API_BASE_URL');
-    if (_isMissing(apiKey)) list.add('NKC_API_KEY');
     return list;
   }
 

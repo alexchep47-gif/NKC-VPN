@@ -3,9 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
-import '../services/admin_stats_service.dart';
 import '../services/update_service.dart';
 import '../theme/theme_controller.dart';
+import 'admin_login_dialog.dart';
 import 'admin_dashboard.dart';
 
 class AccountPage extends StatefulWidget {
@@ -56,45 +56,8 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _openAdminGate() async {
-    final controller = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Espace administrateur'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Réservé aux deux administrateurs NKC. Entre ton code secret.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              decoration: const InputDecoration(
-                labelText: 'Code admin',
-                border: OutlineInputBorder(),
-              ),
-              obscureText: true,
-              textCapitalization: TextCapitalization.characters,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Continuer'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    if (!AdminStatsService.isAdminCode(controller.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Accès refusé. Cette zone est réservée aux administrateurs.')),
-      );
-      return;
-    }
+    final ok = await showAdminLoginDialog(context);
+    if (!ok || !mounted) return;
     if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const AdminDashboardPage()),

@@ -6,6 +6,7 @@ import android.net.VpnService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -19,32 +20,54 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method != "requestVpnPermission") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
+                when (call.method) {
+                    "requestVpnPermission" -> requestVpnPermission(result)
+                    "startTunnel" -> startTunnel(call.argument<Map<String, Any?>>("profile"), result)
+                    "stopTunnel" -> {
+                        NkcVpnService.stop(this)
+                        result.success(true)
+                    }
+                    "tunnelState" -> result.success(NkcVpnService.currentState)
+                    else -> result.notImplemented()
                 }
-
-                if (pendingVpnPermissionResult != null) {
-                    result.error("VPN_PERMISSION_PENDING", "Une demande VPN est déjà en cours.", null)
-                    return@setMethodCallHandler
-                }
-
-                val prepareIntent = VpnService.prepare(this)
-                if (prepareIntent == null) {
-                    result.success(true)
-                    return@setMethodCallHandler
-                }
-
-                pendingVpnPermissionResult = result
-                startActivityForResult(prepareIntent, REQUEST_VPN_PERMISSION)
             }
     }
 
-    @Deprecated("Deprecated in Android API, kept for Flutter compatibility")
+    private fun requestVpnPermission(result: MethodChannel.Result) {
+        if (pendingVpnPermissionResult != null) {
+            result.error("VPN_PERMISSION_PENDING", "Une demande VPN est déjà en cours.", null)
+            return
+        }
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent == null) {
+            result.success(true)
+            return
+        }
+        pendingVpnPermissionResult = result
+        startActivityForResult(prepareIntent, REQUEST_VPN_PERMISSION)
+    }
+
+    private fun startTunnel(profile: Map<String, Any?>?, result: MethodChannel.Result) {
+        if (profile == null || profile.isEmpty()) {
+            result.error("VPN_PROFILE_MISSING", "Profil Xray absent.", null)
+            return
+        }
+        if (VpnService.prepare(this) != null) {
+            result.error("VPN_PERMISSION_REQUIRED", "Autorisation VPN requise.", null)
+            return
+        }
+        try {
+            NkcVpnService.start(this, JSONObject(profile).toString())
+            result.success(true)
+        } catch (_: Exception) {
+            result.error("VPN_START_FAILED", "Le service VPN n’a pas pu démarrer.", null)
+        }
+    }
+
+    @Deprecated("Deprecated Android callback retained for Flutter VPN consent flow")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_VPN_PERMISSION) return
-
         pendingVpnPermissionResult?.success(resultCode == Activity.RESULT_OK)
         pendingVpnPermissionResult = null
     }

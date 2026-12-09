@@ -1,0 +1,225 @@
+"""Integration tests for the NKC VPN API using fake Xray and shaping adapters."""
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from server.api import (
+    Settings,
+    _sync_usage,
+    connect_database,
+    create_app,
+    hash_password,
+)
+
+TOKEN = "NKC-ABCD-EFGH-IJKL-MNOP-QRST-UVWX"
+ADMIN_PASSWORD = "a-very-long-test-password"
+
+
+class FakeXray:
+    def __init__(self):
+        self.users = {}
+        self.outbounds = set()
+        self.rules = set()
+        self.counters = {}
+
+    def add_user(self, uuid, email):
+        self.users[email] = uuid
+
+    def remove_user(self, email):
+        self.users.pop(email, None)
+
+    def add_outbound(self, tag, mark):
+        self.outbounds.add(tag)
+
+    def remove_outbound(self, tag):
+        self.outbounds.discard(tag)
+
+    def add_routing_rule(self, rule_tag, email, outbound_tag):
+        self.rules.add(rule_tag)
+
+    def remove_routing_rule(self, rule_tag):
+        self.rules.discard(rule_tag)
+
+    def query_stats(self, pattern):
+        return dict(self.counters)
+
+
+class FakeShaper:
+    def __init__(self):
+        self.rates = {}
+        self.removed = []
+
+    def apply(self, mark, rate):
+        self.rates[mark] = rate
+
+    def remove(self, mark):
+        self.rates.pop(mark, None)
+        self.removed.append(mark)
+
+
+class ApiIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.settings = Settings(
+            data_dir=root,
+            database_path=root / "nkc.sqlite3",
+            server_host="vpn.example.invalid",
+            server_port=443,
+            server_name="www.example.invalid",
+            reality_public_key="test-public-key",
+            reality_short_id="abcd1234",
+            admin_user="admin",
+            admin_password_hash=hash_password(ADMIN_PASSWORD),
+            jwt_secret="test-jwt-secret-that-is-longer-than-32-bytes",
+            quota_sync_seconds=60,
+            uplink_interface="ens3",
+        )
+        self.xray = FakeXray()
+        self.shaper = FakeShaper()
+        self.app = create_app(
+            self.settings,
+            xray_controller=self.xray,
+            traffic_shaper=self.shaper,
+            run_usage_worker=False,
+        )
+        self.client = TestClient(self.app)
+        self.client.__enter__()
+        response = self.client.post(
+            "/admin/login",
+            json={"username": "admin", "password": ADMIN_PASSWORD},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.admin_headers = {"Authorization": f"Bearer {response.json()['accessToken']}"}
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        self.temp.cleanup()
+
+    def create_client_session(self, device_id="device-id-00000001", token=TOKEN):
+        response = self.client.post(
+            "/v1/session", json={"token": token, "deviceId": device_id}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return {"Authorization": f"Bearer {response.json()['accessToken']}"}
+
+    def activate(self, token=TOKEN, quota_gb=1.0, rate=10):
+        response = self.client.post(
+            "/admin/activate",
+            headers=self.admin_headers,
+            json={
+                "token": token,
+                "planName": "Mensuel",
+                "totalGb": quota_gb,
+                "days": 30,
+                "bandwidthMbps": rate,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["token"]
+
+    def test_one_account_is_bound_to_one_device(self):
+        first = self.create_client_session()
+        same_device = self.client.post(
+            "/v1/session", json={"token": TOKEN, "deviceId": "device-id-00000001"}
+        )
+        self.assertEqual(same_device.status_code, 200)
+        self.assertIn("Bearer", first["Authorization"])
+        other_device = self.client.post(
+            "/v1/session", json={"token": TOKEN, "deviceId": "device-id-00000002"}
+        )
+        self.assertEqual(other_device.status_code, 409)
+
+    def test_admin_activation_and_sync_frequency(self):
+        self.create_client_session()
+        activated = self.activate(quota_gb=5, rate=20)
+        self.assertEqual(activated["status"], "active")
+        get_response = self.client.get("/admin/settings", headers=self.admin_headers)
+        self.assertEqual(get_response.json()["quotaSyncSeconds"], 60)
+        update_response = self.client.put(
+            "/admin/settings",
+            headers=self.admin_headers,
+            json={"quotaSyncSeconds": 25},
+        )
+        self.assertEqual(update_response.status_code, 200, update_response.text)
+        self.assertEqual(
+            self.client.get("/admin/settings", headers=self.admin_headers).json()["quotaSyncSeconds"],
+            25,
+        )
+        invalid = self.client.put(
+            "/admin/settings",
+            headers=self.admin_headers,
+            json={"quotaSyncSeconds": 9},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+    def test_usage_is_counted_and_quota_exhaustion_deprovisions_user(self):
+        client_headers = self.create_client_session()
+        self.activate(quota_gb=0.00001, rate=5)
+        profile = self.client.post("/v1/profile", headers=client_headers)
+        self.assertEqual(profile.status_code, 200, profile.text)
+        with connect_database(self.settings.database_path) as connection:
+            row = connection.execute("SELECT * FROM tokens").fetchone()
+        email = row["xray_email"]
+        mark = row["xray_mark"]
+        prefix = f"user>>>{email}>>>traffic>>>"
+        self.xray.counters = {prefix + "uplink": 6000, prefix + "downlink": 6000}
+        _sync_usage(self.settings, self.settings.database_path, self.xray, self.shaper)
+        entitlement = self.client.get("/v1/me", headers=client_headers).json()["entitlement"]
+        self.assertEqual(entitlement["status"], "quota_exhausted")
+        self.assertGreaterEqual(entitlement["usedGb"], 0.00001)
+        with connect_database(self.settings.database_path) as connection:
+            saved = connection.execute("SELECT * FROM tokens").fetchone()
+        self.assertEqual(saved["xray_active"], 0)
+        self.assertNotIn(email, self.xray.users)
+        self.assertIn(mark, self.shaper.removed)
+
+    def test_revoke_unrevoke_and_admin_device_reset(self):
+        old_headers = self.create_client_session()
+        self.activate(quota_gb=2, rate=10)
+        profile = self.client.post("/v1/profile", headers=old_headers)
+        self.assertEqual(profile.status_code, 200)
+        token_id = self.client.get("/admin/tokens", headers=self.admin_headers).json()["items"][0]["id"]
+        revoked = self.client.post(f"/admin/tokens/{token_id}/revoke", headers=self.admin_headers)
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        self.assertEqual(revoked.json()["token"]["status"], "revoked")
+        restored = self.client.post(f"/admin/tokens/{token_id}/unrevoke", headers=self.admin_headers)
+        self.assertEqual(restored.json()["token"]["status"], "active")
+        reset = self.client.post(f"/admin/tokens/{token_id}/reset-device", headers=self.admin_headers)
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertTrue(reset.json()["deviceReset"])
+        self.assertEqual(self.client.get("/v1/me", headers=old_headers).status_code, 401)
+        new_headers = self.create_client_session(device_id="device-id-00000002")
+        self.assertEqual(self.client.get("/v1/me", headers=new_headers).status_code, 200)
+
+    def test_admin_routes_reject_missing_authorization(self):
+        self.assertEqual(self.client.get("/admin/tokens").status_code, 401)
+        self.assertEqual(self.client.get("/admin/stats").status_code, 401)
+
+    def test_second_admin_has_independent_credentials_and_same_role(self):
+        settings = replace(
+            self.settings,
+            admin_user_2="admin-two",
+            admin_password_hash_2=hash_password("another-long-test-password"),
+        )
+        app = create_app(
+            settings,
+            xray_controller=self.xray,
+            traffic_shaper=self.shaper,
+            run_usage_worker=False,
+        )
+        with TestClient(app) as client:
+            response = client.post(
+                "/admin/login",
+                json={"username": "admin-two", "password": "another-long-test-password"},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            headers = {"Authorization": f"Bearer {response.json()['accessToken']}"}
+            self.assertEqual(client.get("/admin/stats", headers=headers).status_code, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

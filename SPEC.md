@@ -1,7 +1,7 @@
-# NKC VPN — Spécification MVP v1
+# NKC VPN — Migration Xray depuis la release v2.5.9
 
-**Statut :** brouillon à valider avant `/plan`  
-**Date :** 2026-12-06  
+**Statut :** implémentation en cours; build Android et VPS non validés
+**Base :** release Android v2.5.9 (`2.5.9+39`) sans backend
 **Plateforme v1 :** Android  
 **Plateforme v2 :** iPhone  
 **Identité :** NKC VPN uniquement — aucune reprise de nom, logo, texte, couleur ou identité d’une autre application.
@@ -20,23 +20,19 @@
 
 ### Inclus
 
-1. Écran de configuration initiale indiquant les paramètres manquants sans faire planter l’application.
-2. Possibilité de continuer en mode démo lorsque la configuration réelle est incomplète.
-3. Activation d’un token NKC VPN.
-4. Affichage du statut du token : actif, expiré, invalide, quota épuisé ou configuration incomplète.
-5. Affichage du forfait, quota total, quota restant, date d’expiration, et — si disponible — consommation téléchargement/envoi.
-6. Écran principal avec une action de connexion/déconnexion en un tap.
-7. Blocage explicite de la connexion réelle si le serveur ou l’API ne sont pas configurés.
-8. Écran/lien pour acheter ou renouveler via le canal qui sera défini plus tard.
-9. Support et liens légaux à partir des valeurs de configuration.
-10. Build Android APK release via GitHub Actions.
+1. Sessions client Android JWT liées à un appareil.
+2. Forfaits, quotas, débits, expiration et révocation gérés par le serveur.
+3. Administration à deux identifiants indépendants, avec activation et réinitialisation d’appareil.
+4. Tunnel Android Xray VLESS + REALITY via libXray.
+5. Comptage de trafic serveur à une fréquence choisie par les administrateurs.
+6. CI stricte pour analyse, tests et APK candidat, sans publication automatique.
 
 ### Hors périmètre v1
 
 - Application iPhone native : v2.
 - Paiement intégré tant que le choix du fournisseur et de l’API n’est pas confirmé.
-- Création automatique réelle de tokens tant que le panel/API n’est pas fourni.
-- Connexion à un serveur réel tant que protocole, hôte, port et méthode d’authentification ne sont pas fournis.
+- Paiement intégré; les clients contactent l’un des deux administrateurs pour le paiement.
+- Déploiement ou modification du VPS avant vérification de son état et de ses dépendances.
 - Contournement de facturation opérateur, de restrictions illégales ou de systèmes tiers.
 - Collecte non nécessaire de données personnelles.
 - Analytics, publicité et relecture de session par défaut.
@@ -45,24 +41,22 @@
 
 ### 3.1 Premier lancement
 
-1. L’app charge la configuration depuis `.env`/les valeurs injectées au build.
-2. Si des clés manquent, elle affiche : **« Configuration incomplète — il manque : [liste des clés manquantes] »**.
-3. Le bouton **« Continuer en mode démo »** reste disponible.
-4. Le mode démo permet de parcourir l’interface et d’utiliser un forfait fictif, mais ne simule pas une connexion VPN réelle.
+1. L’app lit l’URL publique de l’API et crée une session avec le token du compte et un identifiant d’appareil persistant.
+2. Si l’API est injoignable, l’utilisateur peut consulter l’interface, mais aucun droit local ne remplace le statut serveur.
+3. Le serveur applique la liaison à un seul appareil et renvoie les droits du forfait.
 
 ### 3.2 Activation
 
-1. L’utilisateur saisit son token.
-2. L’app valide le format localement.
-3. Si l’API est configurée, l’app demande l’activation au backend/panel.
-4. L’interface affiche le résultat retourné par le serveur sans décider localement d’un quota ou d’une expiration.
-5. Si l’API est absente, l’app explique que l’activation réelle est indisponible et propose le mode démo.
+1. L’application crée ou reprend le token du compte et l’envoie au backend pour ouvrir sa session.
+2. L’utilisateur choisit un forfait et contacte l’un des administrateurs pour le paiement Orange ou MTN Mobile Money.
+3. L’administrateur valide le paiement et active le forfait depuis le tableau de bord serveur.
+4. L’interface affiche le résultat de `/v1/me` sans décider localement d’un quota, d’un débit ou d’une expiration.
 
 ### 3.3 Connexion
 
 1. L’utilisateur voit le statut du forfait et le bouton principal **« Se connecter »**.
-2. Une connexion réelle n’est autorisée que si la configuration serveur est complète et que le token est valide, actif et non épuisé.
-3. Sinon, l’app affiche exactement : **« Connexion bloquée : serveur non configuré. Remplis ton .env »** lorsque la cause est la configuration serveur manquante.
+2. Une connexion réelle n’est autorisée que si le serveur confirme un forfait actif et fournit un profil VLESS + REALITY.
+3. L’application utilise le réseau data opérateur ou Wi‑Fi déjà disponible. Elle ne crée pas de service cellulaire et ne contourne pas la facturation ou les restrictions de l’opérateur.
 4. Pendant la connexion : état de progression clair.
 5. En cas de succès : état connecté, durée/session et données affichées si disponibles.
 6. En cas d’échec : message compréhensible, sans exposer de secret ni de détail sensible.
@@ -70,16 +64,15 @@
 
 ## 4. Configuration et secrets
 
-`.env.example` sera commité et contiendra toutes les clés demandées, sans valeur réelle. `.env` sera ignoré par Git et ne sera jamais commité.
+Les secrets du backend restent dans l’environnement privé du serveur et ne sont jamais compilés dans l’application. L’app Android ne contient aucune clé API partagée; elle utilise une session Bearer courte obtenue après authentification du compte.
 
 Clés prévues :
 
 ```text
 NKC_SERVER_HOST=[À REMPLIR — IP OU DOMAINE]
 NKC_SERVER_PORT=[À REMPLIR]
-NKC_PROTOCOL=[À REMPLIR — VLESS / SSH / WireGuard / ...]
-NKC_API_BASE_URL=[À REMPLIR — URL PANEL / API TOKEN]
-NKC_API_KEY=[À REMPLIR]
+NKC_VPN_PROTOCOL=vless-reality
+NKC_API_BASE_URL=[URL HTTPS PUBLIQUE DE L’API]
 NKC_WHATSAPP_NUMBER=[À REMPLIR]
 NKC_WHATSAPP_LINK=[À REMPLIR]
 NKC_PLAN_1_NAME=[À REMPLIR]
@@ -99,29 +92,28 @@ NKC_PRIVACY_URL=[À REMPLIR]
 NKC_TERMS_URL=[À REMPLIR]
 ```
 
-Aucune clé ne sera écrite en dur dans le code. Les secrets nécessaires au build ou aux appels backend seront configurés dans GitHub Actions Secrets, jamais dans le dépôt.
+Les paramètres privés Xray, la clé JWT et les identifiants administrateur sont configurés uniquement sur le serveur. La CI télécharge l’AAR public officiel libXray et vérifie son empreinte; elle ne reçoit pas de secret applicatif.
 
 ## 5. Données et confidentialité — décision provisoire
 
 À confirmer avant publication :
 
-- Données nécessaires minimales : token saisi, état d’activation, métadonnées de forfait retournées par le serveur, état de connexion et éventuellement identifiant d’appareil si cette option est retenue.
-- Données à ne pas stocker par défaut : mot de passe, numéro de carte, contenu du trafic, historique de navigation, données de sites visités, clé API en clair dans les logs.
-- Le stockage local devra être limité aux données nécessaires et protégé par les mécanismes Android appropriés.
+- Données nécessaires minimales : token du compte, identifiant d’appareil pseudonyme, état d’activation, métadonnées de forfait et état de connexion.
+- Données à ne pas stocker : mot de passe administrateur, données de paiement, contenu du trafic, historique de navigation ou sites visités.
+- Le token du compte et l’identifiant d’appareil doivent être conservés dans un stockage Android protégé; le JWT administrateur reste en mémoire et expire côté serveur.
 - La politique de confidentialité et les CGU restent à créer ou à fournir avant publication : `NKC_PRIVACY_URL` et `NKC_TERMS_URL` sont des placeholders.
 - Le serveur décide de l’autorisation, du quota, de l’expiration et de la révocation ; le frontend ne doit jamais être l’autorité métier.
 
 ## 6. Architecture fonctionnelle prévue
 
-- **Configuration loader :** lecture, validation et liste des clés manquantes.
-- **Mode démo :** données fictives clairement identifiées, sans prétendre être une activation réelle.
-- **Token service :** formatage et appel API d’activation.
+- **Session client :** création ou renouvellement d’un JWT client, lié à un appareil.
+- **Droits :** source serveur pour les forfaits, quotas, expiration, révocation et débit.
 - **Subscription model :** forfait, quota, quota restant, expiration, statut.
-- **VPN service adapter :** abstraction par protocole ; l’implémentation réelle attend la décision de protocole et la validation des plugins compatibles.
+- **VPN service Android :** TUN via `VpnService`, tunnel Xray VLESS + REALITY via libXray.
 - **Connection state machine :** déconnecté, préparation, connexion, connecté, déconnexion, erreur, bloqué.
 - **Support/legal links :** générés depuis `.env`.
 
-Le protocole VPN ne sera pas choisi arbitrairement. Le choix déterminera les dépendances Flutter/Android et fera l’objet d’une vérification de compatibilité avant ajout.
+La connexion utilise la data cellulaire ou le Wi‑Fi que le téléphone possède déjà. Les forfaits sont comptés côté serveur à la fréquence réglée par un administrateur.
 
 ## 7. Design produit provisoire
 
@@ -139,40 +131,32 @@ Le dépôt cible sera `NKC-VPN`, branche `main`, avec :
 - `.github/workflows/build.yml`
 - Flutter stable
 - `flutter pub get`
-- `flutter analyze`
+- `flutter analyze` sans erreur
+- tests Flutter
+- téléchargement de l’AAR libXray officiel avec vérification SHA-256
 - `flutter build apk --release`
-- Artifact nommé `NKC-VPN-v1.0.0.apk`
+- Artifact candidat non publié automatiquement
 - APK Android ARM64 universel selon la configuration validée
 - `.gitignore` incluant `.env`, `*.keystore`, `*.jks`, `build/`, `.dart_tool/`
 - `README.md` expliquant configuration, test, push et récupération de l’APK
 
-Un travail ne sera pas déclaré livré avant confirmation explicite d’un build GitHub Actions vert et d’un `flutter analyze` sans erreur.
+Une release publique n’est créée qu’après les validations et une décision explicite de publication. Aucun workflow ne republie le tag historique `v2.5.9`.
 
-## 9. Critères d’acceptation de la spec MVP
+## 9. Critères d’acceptation de la migration
 
-- [ ] Android v1 et iPhone v2 confirmés.
-- [ ] Mode démo fonctionnel sans serveur réel.
-- [ ] Configuration incomplète affichée avec la liste des clés manquantes.
-- [ ] Connexion réelle bloquée proprement si le serveur n’est pas configuré.
-- [ ] Message exact de blocage respecté.
-- [ ] Token, quota et expiration affichés sans valeur métier inventée.
-- [ ] `.env.example` complet et `.env` ignoré.
-- [ ] Aucun secret en dur.
-- [ ] Backend/serveur autoritaire pour activation et quota.
-- [ ] CI GitHub Actions prévue dès le début.
-- [ ] Aucune publication avant vérifications sécurité, légales et build vert.
+- [ ] Les tests backend et Flutter passent en CI.
+- [ ] Le build Android inclut l’AAR officiel dont le SHA-256 est vérifié.
+- [ ] Le service Android Kotlin compile avec les quatre ABI de libXray.
+- [ ] Le tunnel fonctionne sur un appareil physique en Wi‑Fi et en data Orange/MTN.
+- [ ] Le VPS est inspecté en lecture seule avant toute proposition de déploiement.
+- [ ] Aucune publication n’a lieu avant les validations et décision explicite.
 
-## 10. Décisions encore nécessaires, non bloquantes pour le mode démo
+## 10. Éléments de déploiement encore à valider
 
-Les réponses suivantes devront être ajoutées avant la connexion réelle et/ou la publication :
+Les paramètres réels du serveur doivent être examinés après comparaison de son empreinte SSH :
 
-- Protocole, hôte, port, VPS, pays, OS, accès SSH et capacité.
-- API/panel d’activation, format de token et règle de changement d’appareil.
-- Forfaits, quotas, durées, prix et comportement à quota nul.
-- Paiement, support, renouvellement et destination du bouton Acheter.
-- Couleurs, logo, slogan et phrase d’accueil.
-- Compte Google Play, URL de confidentialité, URL des CGU.
-- Politique de stockage des données.
-- Dépôt GitHub cible ou compte/organisation propriétaire.
-
-**Prochaine étape autorisée après validation :** `/plan`, découpé en petites tâches, sans encore implémenter plusieurs fonctionnalités à la fois.
+- Empreinte SSH publique, OS du VPS et services déjà installés.
+- Configuration Xray, domaine REALITY, certificat/API et routage de trafic.
+- Interfaces réseau réelles nécessaires au limiteur de débit.
+- Validation Flutter/Gradle et test du tunnel sur téléphone Android.
+- Mise à jour de la politique de confidentialité avant publication.

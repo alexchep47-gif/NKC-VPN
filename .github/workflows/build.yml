@@ -1,4 +1,4 @@
-name: Build NKC VPN Android
+name: Validate NKC VPN Xray
 
 on:
   push:
@@ -10,16 +10,32 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-android:
-    name: Analyze, test and build APK
+  validate-android:
+    name: Analyze, test and build Android candidate
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
 
       - name: Setup Flutter stable
         uses: subosito/flutter-action@v2
@@ -30,67 +46,97 @@ jobs:
       - name: Flutter version
         run: flutter --version
 
+      - name: Ensure Android Gradle wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f android/gradlew || ! -f android/gradle/wrapper/gradle-wrapper.jar ]]; then
+            temporary="$RUNNER_TEMP/nkc-gradle-wrapper"
+            mkdir -p "$temporary"
+            gradle -p "$temporary" wrapper --gradle-version 9.5.0 --distribution-type all
+            cp "$temporary/gradlew" android/gradlew
+            cp "$temporary/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/gradle-wrapper.jar
+            chmod +x android/gradlew
+          fi
+
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Generate placeholder configuration
-        env:
-          NKC_ADMIN_TOKEN_1: ${{ secrets.NKC_ADMIN_TOKEN_1 }}
-          NKC_ADMIN_TOKEN_2: ${{ secrets.NKC_ADMIN_TOKEN_2 }}
-        run: dart run tool/generate_config.dart
+      - name: Install backend test dependencies
+        run: python -m pip install -r server/requirements-test.txt
+
+      - name: Test backend
+        run: python -m unittest discover -s server -p 'test_*.py'
+
+      - name: Prepare brand assets
+        run: dart run tool/prepare_assets.dart
 
       - name: Analyze
-        continue-on-error: true
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings || true
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Test
         run: flutter test
 
-      - name: Build release APK (universal, Android 9+)
-        run: flutter build apk --release --build-name=2.5.9 --build-number=39
-
-      - name: Verify and prepare APK
+      - name: Download and verify official libXray Android AAR
+        shell: bash
         run: |
-          SRC="build/app/outputs/flutter-apk/app-release.apk"
-          test -f "$SRC" || { echo "APK missing"; exit 1; }
-          file "$SRC"
-          unzip -t "$SRC"
-          unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
-          aapt dump badging "$SRC" 2>/dev/null | grep -E "versionCode|versionName" || true
-          mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.5.9.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.5.9.apk)
-          SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
-          echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
-          test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
+          set -euo pipefail
+          archive="$RUNNER_TEMP/libxray-android.zip"
+          curl --fail --location --silent --show-error \
+            'https://github.com/XTLS/libXray/releases/download/v26.11.9/libxray-android.zip' \
+            --output "$archive"
+          echo '1b1aa12124a7112af983a6cea74c77f27aadc6b650acf3c5a57019619ba9fa48  '"$archive" | sha256sum --check --status
+          python - "$archive" <<'PY'
+          from pathlib import Path
+          from sys import argv
+          from zipfile import ZipFile
 
-      - name: Upload Actions artifact
+          with ZipFile(argv[1]) as package:
+              matches = [name for name in package.namelist() if name.endswith('/libXray.aar') or name == 'libXray.aar']
+              if len(matches) != 1:
+                  raise SystemExit('Expected exactly one libXray.aar in the official archive')
+              Path('android/app/libs').mkdir(parents=True, exist_ok=True)
+              Path('android/app/libs/libXray.aar').write_bytes(package.read(matches[0]))
+          PY
+          test -s android/app/libs/libXray.aar
+          python - <<'PY'
+          from zipfile import ZipFile
+
+          required = {'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'}
+          with ZipFile('android/app/libs/libXray.aar') as aar:
+              present = {
+                  abi
+                  for name in aar.namelist()
+                  for abi in required
+                  if name.startswith(f'jni/{abi}/') and name.endswith('.so')
+              }
+          missing = required - present
+          if missing:
+              raise SystemExit(f'libXray.aar missing ABI(s): {sorted(missing)}')
+          PY
+
+      - name: Build release candidate APK
+        run: flutter build apk --release
+
+      - name: Verify and checksum APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk='build/app/outputs/flutter-apk/app-release.apk'
+          test -s "$apk"
+          unzip -t "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
+          grep -qx 'AndroidManifest.xml' "$RUNNER_TEMP/apk-files.txt"
+          mkdir -p dist
+          cp "$apk" dist/NKC-VPN-XRAY-v3.0.0-candidate.apk
+          size_bytes="$(stat -c%s dist/NKC-VPN-XRAY-v3.0.0-candidate.apk)"
+          test "$size_bytes" -le $((100 * 1024 * 1024))
+          sha256sum dist/NKC-VPN-XRAY-v3.0.0-candidate.apk
+
+      - name: Upload candidate artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.5.9
-          path: dist/NKC-VPN-v2.5.9.apk
+          name: NKC-VPN-XRAY-v3.0.0-candidate
+          path: dist/NKC-VPN-XRAY-v3.0.0-candidate.apk
           if-no-files-found: error
           retention-days: 14
-
-      - name: Create GitHub Release with direct APK
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v2.5.9
-          name: NKC VPN v2.5.9
-          body: |
-            NKC VPN 2.5.9 — Android 9+
-
-            - **PDF admin** : vrai PDF A4 avec en-tête, résumé (tokens / actifs / révoqués), **tableau formaté** des tokens (forfait, Go, BW, expiration, état), filigrane / footer
-            - **Image rapport** : mise en page améliorée avec barre d’en-tête
-            - Préparation logo officiel (Drive)
-
-            **Installation**
-            1. Télécharge `NKC-VPN-v2.5.9.apk`
-            2. Installe par-dessus (versionCode 39)
-          files: dist/NKC-VPN-v2.5.9.apk
-          draft: false
-          prerelease: false
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

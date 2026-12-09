@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/bandwidth_monitor.dart';
+import '../services/nkc_api_client.dart';
 import '../services/notification_service.dart';
 import '../services/vpn_service.dart';
 import 'bandwidth_wave.dart';
@@ -29,6 +29,9 @@ class _HomeTabState extends State<HomeTab> {
   bool hasActivePlan = false;
   bool _quotaNotified = false;
   bool _expiredNotified = false;
+  bool _apiOnline = false;
+  bool _loadingEntitlement = false;
+  String? _apiErrorMessage;
   final VpnService _vpnService = VpnService();
   bool _vpnActionInProgress = false;
   Timer? _planPoll;
@@ -43,7 +46,7 @@ class _HomeTabState extends State<HomeTab> {
     super.initState();
     _loadPlanState();
     BandwidthMonitor.instance.addListener(_onBw);
-    _planPoll = Timer.periodic(const Duration(seconds: 4), (_) => _loadPlanState());
+    _planPoll = Timer.periodic(const Duration(seconds: 30), (_) => _loadPlanState());
   }
 
   void _onBw() {
@@ -59,38 +62,43 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _loadPlanState() async {
-    final prefs = await SharedPreferences.getInstance();
-    final remaining = prefs.getDouble('nkc_remaining_gb') ?? 0;
-    final used = prefs.getDouble('nkc_used_gb') ?? 0;
-    final total = prefs.getDouble('nkc_total_gb') ?? (remaining + used);
-    final exp = prefs.getString('nkc_expires_at');
-    final name = prefs.getString('nkc_plan_name');
-    final active = prefs.getBool('nkc_has_plan') ?? false;
-    final just = prefs.getBool('nkc_plan_just_activated') ?? false;
-    if (just) {
-      await prefs.setBool('nkc_plan_just_activated', false);
+    if (_loadingEntitlement) return;
+    _loadingEntitlement = true;
+    try {
+      final response = await ClientSessionService.instance.refreshFor(widget.token);
+      final raw = response['entitlement'];
+      final entitlement = raw is Map<String, dynamic> ? raw : const <String, dynamic>{};
+      final remaining = (entitlement['remainingGb'] as num?)?.toDouble() ?? 0;
+      final used = (entitlement['usedGb'] as num?)?.toDouble() ?? 0;
+      final total = (entitlement['totalGb'] as num?)?.toDouble() ?? (remaining + used);
+      final expiration = DateTime.tryParse(entitlement['expiresAt'] as String? ?? '');
+      final exp = expiration == null
+          ? null
+          : '${expiration.day.toString().padLeft(2, '0')}/${expiration.month.toString().padLeft(2, '0')}/${expiration.year}';
+      final name = entitlement['planName'] as String?;
+      final active = entitlement['status'] == 'active';
+      if (!mounted) return;
+      setState(() {
+        _apiOnline = true;
+        _apiErrorMessage = null;
+        remainingGb = remaining;
+        usedGb = used;
+        totalGb = total;
+        expiresAt = exp;
+        planName = name;
+        hasActivePlan = active;
+      });
+      await _evaluateQuotaNotifications();
+    } on NkcApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _apiOnline = false;
+        _apiErrorMessage = error.message;
+        hasActivePlan = false;
+      });
+    } finally {
+      _loadingEntitlement = false;
     }
-    if (!mounted) return;
-    setState(() {
-      remainingGb = remaining;
-      usedGb = used;
-      totalGb = total > 0 ? total : (remaining + used);
-      expiresAt = exp;
-      planName = name;
-      hasActivePlan = active;
-    });
-    if (just && active && name != null && name.isNotEmpty) {
-      await NkcNotifications.instance.showPlanActivated(
-        planName: name,
-        gbLabel: S.formatGb(
-          remaining,
-          unlimited: name.toUpperCase().contains('ILLIMIT') ||
-              name.toUpperCase().contains('UNLIMIT') ||
-              remaining >= 500,
-        ),
-      );
-    }
-    await _evaluateQuotaNotifications();
   }
 
   Future<void> _evaluateQuotaNotifications() async {
@@ -122,9 +130,12 @@ class _HomeTabState extends State<HomeTab> {
     if (_vpnActionInProgress) return;
 
     if (connected) {
-      setState(() => connected = false);
+      setState(() => _vpnActionInProgress = true);
+      await _vpnService.disconnect();
+      if (mounted) setState(() => connected = false);
       BandwidthMonitor.instance.stop();
       await NkcNotifications.instance.showVpnStopped();
+      if (mounted) setState(() => _vpnActionInProgress = false);
       return;
     }
 
@@ -141,24 +152,24 @@ class _HomeTabState extends State<HomeTab> {
       return;
     }
 
-    setState(() {
-      connected = true;
-      _vpnActionInProgress = true;
-    });
-    BandwidthMonitor.instance.start();
-    await NkcNotifications.instance.showVpnStarted();
-
+    setState(() => _vpnActionInProgress = true);
     try {
-      final permissionGranted = await _vpnService.requestPermission();
-      if (!mounted) return;
-      if (!permissionGranted) {
-        setState(() => connected = false);
-        BandwidthMonitor.instance.stop();
+      final response = await ClientSessionService.instance.profileFor(widget.token);
+      final rawProfile = response['profile'];
+      if (rawProfile is! Map<String, dynamic>) {
+        throw const NkcApiException(502, 'Profil Xray invalide.');
       }
-    } catch (_) {
+      final started = await _vpnService.connect(rawProfile);
+      if (!started) throw const NkcApiException(0, 'Le tunnel Xray n’a pas pu démarrer.');
+      if (!mounted) return;
+      setState(() => connected = true);
+      BandwidthMonitor.instance.start();
+      await NkcNotifications.instance.showVpnStarted();
+    } on NkcApiException catch (error) {
       if (mounted) {
         setState(() => connected = false);
         BandwidthMonitor.instance.stop();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
       }
     } finally {
       if (mounted) setState(() => _vpnActionInProgress = false);
@@ -195,6 +206,16 @@ class _HomeTabState extends State<HomeTab> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
+          if (!_apiOnline)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                _apiErrorMessage ?? (S.isEn
+                    ? 'NKC server unavailable. Connect to the internet to refresh your plan.'
+                    : 'Serveur NKC injoignable. Connecte-toi à Internet pour actualiser ton forfait.'),
+                style: const TextStyle(color: Colors.red, fontSize: 12),
+              ),
+            ),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(20),

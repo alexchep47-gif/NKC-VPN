@@ -1,0 +1,951 @@
+"""Backend autoritaire NKC VPN pour Xray.
+
+Les tokens sont hachés dans SQLite. Aucun secret API commun n'est envoyé dans
+l'application mobile. L'API Xray et le gestionnaire de trafic restent locaux.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+import uuid
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import FastAPI, Header, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+TOKEN_PATTERN = re.compile(r"^NKC(?:-[A-Z0-9]{4}){6}$")
+BANDWIDTH_CHOICES = {1, 2, 5, 10, 20, 50, 100}
+BYTES_PER_GB = 1_000_000_000
+UNLIMITED_GB = 9999.0
+
+
+class ConfigurationError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    database_path: Path
+    server_host: str = ""
+    server_port: int = 443
+    server_name: str = ""
+    reality_public_key: str = ""
+    reality_short_id: str = ""
+    xray_flow: str = "xtls-rprx-vision"
+    xray_executable: str = ""
+    xray_api_address: str = "127.0.0.1:10085"
+    xray_inbound_tag: str = "nkc-vless-in"
+    admin_user: str = ""
+    admin_password_hash: str = ""
+    admin_user_2: str = ""
+    admin_password_hash_2: str = ""
+    jwt_secret: str = ""
+    jwt_hours: int = 12
+    quota_sync_seconds: int = 60
+    uplink_interface: str = ""
+    ifb_interface: str = "ifb-nkc"
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        data_dir = Path(os.getenv("NKC_DATA_DIR", "/var/lib/nkc-vpn")).expanduser()
+        database_path = Path(
+            os.getenv("NKC_DATABASE_PATH", str(data_dir / "nkc.sqlite3"))
+        ).expanduser()
+        try:
+            server_port = int(os.getenv("NKC_SERVER_PORT", "443"))
+            jwt_hours = int(os.getenv("NKC_JWT_HOURS", "12"))
+            sync_seconds = int(os.getenv("NKC_QUOTA_SYNC_SECONDS", "60"))
+        except ValueError as exc:
+            raise ConfigurationError("Port, JWT ou fréquence invalide") from exc
+        if not 1 <= server_port <= 65535:
+            raise ConfigurationError("NKC_SERVER_PORT hors limites")
+        if not 1 <= jwt_hours <= 168:
+            raise ConfigurationError("NKC_JWT_HOURS hors limites")
+        if not 10 <= sync_seconds <= 3600:
+            raise ConfigurationError("NKC_QUOTA_SYNC_SECONDS doit être entre 10 et 3600")
+        return cls(
+            data_dir=data_dir,
+            database_path=database_path,
+            server_host=os.getenv("NKC_SERVER_HOST", "").strip(),
+            server_port=server_port,
+            server_name=os.getenv("NKC_REALITY_SERVER_NAME", "").strip(),
+            reality_public_key=os.getenv("NKC_REALITY_PUBLIC_KEY", "").strip(),
+            reality_short_id=os.getenv("NKC_REALITY_SHORT_ID", "").strip(),
+            xray_flow=os.getenv("NKC_XRAY_FLOW", "xtls-rprx-vision").strip(),
+            xray_executable=os.getenv("NKC_XRAY_EXECUTABLE", "").strip(),
+            xray_api_address=os.getenv("NKC_XRAY_API_ADDRESS", "127.0.0.1:10085").strip(),
+            xray_inbound_tag=os.getenv("NKC_XRAY_INBOUND_TAG", "nkc-vless-in").strip(),
+            admin_user=os.getenv("NKC_ADMIN_USER", "").strip(),
+            admin_password_hash=os.getenv("NKC_ADMIN_PASSWORD_HASH", "").strip(),
+            admin_user_2=os.getenv("NKC_ADMIN_USER_2", "").strip(),
+            admin_password_hash_2=os.getenv("NKC_ADMIN_PASSWORD_HASH_2", "").strip(),
+            jwt_secret=os.getenv("NKC_JWT_SECRET", "").strip(),
+            jwt_hours=jwt_hours,
+            quota_sync_seconds=sync_seconds,
+            uplink_interface=os.getenv("NKC_UPLINK_INTERFACE", "").strip(),
+            ifb_interface=os.getenv("NKC_IFB_INTERFACE", "ifb-nkc").strip(),
+        )
+
+    def validate_profile(self) -> None:
+        missing = []
+        if not self.server_host:
+            missing.append("NKC_SERVER_HOST")
+        if not self.server_name:
+            missing.append("NKC_REALITY_SERVER_NAME")
+        if not self.reality_public_key:
+            missing.append("NKC_REALITY_PUBLIC_KEY")
+        if not self.reality_short_id:
+            missing.append("NKC_REALITY_SHORT_ID")
+        if missing:
+            raise ConfigurationError("Profil Xray incomplet: " + ", ".join(missing))
+
+
+def normalize_token(raw: str) -> str:
+    token = raw.strip().upper()
+    if not TOKEN_PATTERN.fullmatch(token):
+        raise ValueError("Format de token invalide")
+    return token
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def token_fingerprint(token: str) -> str:
+    return f"{token[:7]}…{token[-4:]}"
+
+
+def _device_digest(device_id: str, settings: Settings) -> str:
+    if not settings.jwt_secret:
+        raise ConfigurationError("NKC_JWT_SECRET est manquant")
+    return hmac.new(
+        settings.jwt_secret.encode(), device_id.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def hash_password(password: str, salt: bytes | None = None) -> str:
+    if len(password) < 12:
+        raise ValueError("Le mot de passe administrateur doit contenir au moins 12 caractères")
+    salt_bytes = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt_bytes, 310_000)
+    return f"pbkdf2_sha256$310000${salt_bytes.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, encoded: str) -> bool:
+    try:
+        algorithm, iterations, salt_hex, expected = encoded.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        actual = hashlib.pbkdf2_hmac(
+            "sha256", password.encode(), bytes.fromhex(salt_hex), int(iterations)
+        ).hex()
+        return hmac.compare_digest(actual, expected)
+    except (TypeError, ValueError):
+        return False
+
+
+def _b64(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def issue_jwt(subject: str, role: str, settings: Settings, device: str | None = None) -> str:
+    if len(settings.jwt_secret) < 32:
+        raise ConfigurationError("NKC_JWT_SECRET doit contenir au moins 32 caractères")
+    now = int(time.time())
+    header = _b64(b'{"alg":"HS256","typ":"JWT"}')
+    payload_data: dict[str, Any] = {
+        "sub": subject,
+        "role": role,
+        "iat": now,
+        "exp": now + settings.jwt_hours * 3600,
+    }
+    if device:
+        payload_data["device"] = device
+    payload = _b64(json.dumps(payload_data, separators=(",", ":")).encode())
+    signature = _b64(
+        hmac.new(
+            settings.jwt_secret.encode(), f"{header}.{payload}".encode(), hashlib.sha256
+        ).digest()
+    )
+    return f"{header}.{payload}.{signature}"
+
+
+def verify_jwt(token: str, settings: Settings, expected_role: str) -> dict[str, Any]:
+    try:
+        header, payload, signature = token.split(".", 2)
+        header_data = json.loads(base64.urlsafe_b64decode(header + "=" * (-len(header) % 4)))
+        if not isinstance(header_data, dict) or header_data.get("alg") != "HS256":
+            raise ValueError
+        expected = _b64(
+            hmac.new(
+                settings.jwt_secret.encode(),
+                f"{header}.{payload}".encode(),
+                hashlib.sha256,
+            ).digest()
+        )
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError
+        data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if int(data["exp"]) <= int(time.time()) or data.get("role") != expected_role:
+            raise ValueError
+        return data
+    except (KeyError, ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=401, detail="Session invalide ou expirée") from exc
+
+
+def connect_database(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    connection = sqlite3.connect(path, timeout=15)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA journal_mode=WAL")
+    return connection
+
+
+def initialize_database(path: Path) -> None:
+    with connect_database(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_digest TEXT NOT NULL UNIQUE,
+                token_fingerprint TEXT NOT NULL,
+                plan_name TEXT NOT NULL DEFAULT '',
+                total_gb REAL NOT NULL DEFAULT 0 CHECK(total_gb >= 0),
+                used_gb REAL NOT NULL DEFAULT 0 CHECK(used_gb >= 0),
+                bandwidth_mbps REAL,
+                activated_at TEXT,
+                expires_at TEXT,
+                status TEXT NOT NULL DEFAULT 'unactivated',
+                created_at TEXT NOT NULL,
+                device_digest TEXT,
+                device_bound_at TEXT,
+                xray_uuid TEXT,
+                xray_email TEXT UNIQUE,
+                xray_mark INTEGER UNIQUE,
+                last_uplink_bytes INTEGER NOT NULL DEFAULT 0,
+                last_downlink_bytes INTEGER NOT NULL DEFAULT 0,
+                xray_active INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_tokens_status ON tokens(status);
+            CREATE INDEX IF NOT EXISTS idx_tokens_created ON tokens(created_at);
+            CREATE TABLE IF NOT EXISTS usage_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_digest TEXT NOT NULL,
+                upload_bytes INTEGER NOT NULL DEFAULT 0,
+                download_bytes INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(token_digest) REFERENCES tokens(token_digest) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_events(created_at);
+            CREATE INDEX IF NOT EXISTS idx_usage_token ON usage_events(token_digest);
+            CREATE TABLE IF NOT EXISTS admin_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admin_user TEXT NOT NULL,
+                action TEXT NOT NULL,
+                token_fingerprint TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS app_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL
+            );
+            """
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO app_settings(setting_key, setting_value) VALUES('quota_sync_seconds', ?)",
+            ("60",),
+        )
+    try:
+        path.chmod(0o600)
+        path.parent.chmod(0o700)
+    except OSError:
+        # Permission hardening is best-effort on non-POSIX test environments.
+        pass
+
+
+class ClientSessionRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
+    deviceId: str = Field(min_length=16, max_length=256)
+
+
+class AdminLoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class AdminActivateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    token: str = Field(min_length=1, max_length=128)
+    plan_name: str = Field(alias="planName", min_length=1, max_length=120)
+    total_gb: float = Field(alias="totalGb", ge=0, le=100000)
+    days: int = Field(gt=0, le=3650)
+    bandwidth_mbps: float = Field(alias="bandwidthMbps", gt=0, le=100)
+
+
+class AdminPlanRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    plan_name: str = Field(alias="planName", min_length=1, max_length=120)
+    total_gb: float = Field(alias="totalGb", ge=0, le=100000)
+    days: int = Field(gt=0, le=3650)
+    bandwidth_mbps: float = Field(alias="bandwidthMbps", gt=0, le=100)
+
+
+class AdminSettingsRequest(BaseModel):
+    quota_sync_seconds: int = Field(alias="quotaSyncSeconds", ge=10, le=3600)
+
+
+class AdminAuthError(Exception):
+    pass
+
+
+def _bearer(authorization: str | None) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Session Bearer manquante")
+    return authorization.removeprefix("Bearer ").strip()
+
+
+def _status(row: sqlite3.Row, now: datetime | None = None) -> str:
+    if row["status"] == "revoked":
+        return "revoked"
+    if not row["expires_at"]:
+        return "unactivated"
+    current = now or datetime.now(timezone.utc)
+    try:
+        expires = datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00"))
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return "inactive"
+    if current >= expires.astimezone(timezone.utc):
+        return "expired"
+    if row["total_gb"] < 500 and row["used_gb"] >= row["total_gb"]:
+        return "quota_exhausted"
+    return "active" if row["status"] == "active" else "inactive"
+
+
+def _entitlement(row: sqlite3.Row) -> dict[str, Any]:
+    status = _status(row)
+    total = float(row["total_gb"] or 0)
+    used = float(row["used_gb"] or 0)
+    unlimited = total >= 500
+    return {
+        "ok": status == "active",
+        "status": status,
+        "tokenFingerprint": row["token_fingerprint"],
+        "planName": row["plan_name"] or None,
+        "totalGb": total,
+        "usedGb": used,
+        "remainingGb": UNLIMITED_GB if unlimited and status == "active" else max(total - used, 0.0),
+        "unlimited": unlimited,
+        "bandwidthMbps": row["bandwidth_mbps"],
+        "expiresAt": row["expires_at"],
+    }
+
+
+def _admin_identity(settings: Settings, authorization: str | None) -> str:
+    claims = verify_jwt(_bearer(authorization), settings, "admin")
+    return str(claims["sub"])
+
+
+def _client_identity(
+    settings: Settings,
+    database: Path,
+    authorization: str | None,
+) -> tuple[str, str, sqlite3.Row]:
+    claims = verify_jwt(_bearer(authorization), settings, "client")
+    digest = str(claims.get("sub", ""))
+    device = str(claims.get("device", ""))
+    with connect_database(database) as connection:
+        row = connection.execute(
+            "SELECT * FROM tokens WHERE token_digest=?", (digest,)
+        ).fetchone()
+    if row is None or not device or not hmac.compare_digest(row["device_digest"] or "", device):
+        raise HTTPException(status_code=401, detail="Session client invalide")
+    return digest, device, row
+
+
+def _audit(connection: sqlite3.Connection, admin: str, action: str, fingerprint: str | None) -> None:
+    connection.execute(
+        "INSERT INTO admin_events(admin_user, action, token_fingerprint, created_at) VALUES(?, ?, ?, ?)",
+        (admin, action, fingerprint, datetime.now(timezone.utc).isoformat()),
+    )
+
+
+def _rule_tags(email: str) -> tuple[str, str]:
+    suffix = email.removeprefix("nkc_")
+    return f"nkc-rule-{suffix}", f"nkc-out-{suffix}"
+
+
+def _deprovision(row: sqlite3.Row, xray: Any, shaper: Any) -> bool:
+    if not row["xray_active"]:
+        return True
+    email = str(row["xray_email"] or "")
+    mark = int(row["xray_mark"] or 0)
+    rule_tag, outbound_tag = _rule_tags(email)
+    try:
+        xray.remove_user(email)
+        xray.remove_routing_rule(rule_tag)
+        xray.remove_outbound(outbound_tag)
+        if shaper is not None:
+            shaper.remove(mark)
+        return True
+    except Exception:
+        # Do not include command output, UUID or token in logs/responses.
+        return False
+
+
+def _sync_usage(settings: Settings, database: Path, xray: Any, shaper: Any) -> None:
+    if xray is None:
+        return
+    with connect_database(database) as connection:
+        rows = connection.execute(
+            "SELECT * FROM tokens WHERE xray_email IS NOT NULL ORDER BY id"
+        ).fetchall()
+    active = [row for row in rows if row["xray_active"] and row["xray_email"]]
+    counters: dict[str, int] = {}
+    if active:
+        counters = xray.query_stats("user>>>")
+    to_disable: list[sqlite3.Row] = []
+    now = datetime.now(timezone.utc).isoformat()
+    with connect_database(database) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for old in rows:
+            row = connection.execute(
+                "SELECT * FROM tokens WHERE id=?", (old["id"],)
+            ).fetchone()
+            if row is None:
+                continue
+            if not row["xray_active"] or not row["xray_email"]:
+                continue
+            prefix = f"user>>>{row['xray_email']}>>>traffic>>>"
+            up = max(int(counters.get(prefix + "uplink", 0)), 0)
+            down = max(int(counters.get(prefix + "downlink", 0)), 0)
+            previous_up = int(row["last_uplink_bytes"] or 0)
+            previous_down = int(row["last_downlink_bytes"] or 0)
+            # Counter decrease means the Xray process restarted; count its new value.
+            up_delta = up - previous_up if up >= previous_up else up
+            down_delta = down - previous_down if down >= previous_down else down
+            delta = up_delta + down_delta
+            used = float(row["used_gb"]) + delta / BYTES_PER_GB
+            connection.execute(
+                "UPDATE tokens SET last_uplink_bytes=?, last_downlink_bytes=?, used_gb=? WHERE id=?",
+                (up, down, used, row["id"]),
+            )
+            if delta > 0:
+                connection.execute(
+                    "INSERT INTO usage_events(token_digest, upload_bytes, download_bytes, created_at) VALUES(?, ?, ?, ?)",
+                    (row["token_digest"], up_delta, down_delta, now),
+                )
+            updated = connection.execute(
+                "SELECT * FROM tokens WHERE id=?", (row["id"],)
+            ).fetchone()
+            if _status(updated) != "active":
+                to_disable.append(updated)
+    for row in to_disable:
+        if _deprovision(row, xray, shaper):
+            with connect_database(database) as connection:
+                connection.execute("UPDATE tokens SET xray_active=0 WHERE id=?", (row["id"],))
+
+
+def _quota_sync_seconds(database: Path, default: int) -> int:
+    with connect_database(database) as connection:
+        row = connection.execute(
+            "SELECT setting_value FROM app_settings WHERE setting_key='quota_sync_seconds'"
+        ).fetchone()
+    try:
+        value = int(row[0]) if row else default
+    except (TypeError, ValueError):
+        return default
+    return min(max(value, 10), 3600)
+
+
+def _is_loopback_api_address(value: str) -> bool:
+    try:
+        host, port_text = value.rsplit(":", 1)
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        port = int(port_text)
+        return 1 <= port <= 65535 and (
+            host == "localhost" or ipaddress.ip_address(host).is_loopback
+        )
+    except (ValueError, TypeError):
+        return False
+
+
+async def _usage_worker(settings: Settings, database: Path, xray: Any, shaper: Any) -> None:
+    while True:
+        try:
+            await asyncio.to_thread(_sync_usage, settings, database, xray, shaper)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Avoid emitting any Xray output, UUID, or client token.
+            pass
+        await asyncio.sleep(_quota_sync_seconds(database, settings.quota_sync_seconds))
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    xray_controller: Any | None = None,
+    traffic_shaper: Any | None = None,
+    run_usage_worker: bool = True,
+) -> FastAPI:
+    current = settings or Settings.from_env()
+    if xray_controller is None and current.xray_executable and current.xray_api_address:
+        if not _is_loopback_api_address(current.xray_api_address):
+            raise ConfigurationError("L’API Xray doit écouter uniquement sur loopback")
+        from .xray_control import XrayController
+
+        xray_controller = XrayController(
+            executable=current.xray_executable,
+            api_address=current.xray_api_address,
+            inbound_tag=current.xray_inbound_tag,
+        )
+    if traffic_shaper is None and current.uplink_interface:
+        from .traffic_shaper import LinuxTrafficShaper
+
+        traffic_shaper = LinuxTrafficShaper(
+            uplink_interface=current.uplink_interface,
+            ifb_interface=current.ifb_interface,
+        )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        initialize_database(current.database_path)
+        task = None
+        if run_usage_worker and xray_controller is not None:
+            task = asyncio.create_task(
+                _usage_worker(current, current.database_path, xray_controller, traffic_shaper)
+            )
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    app = FastAPI(
+        title="NKC VPN API",
+        version="3.0.0-xray",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
+    app.state.settings = current
+
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "service": "nkc-vpn-api",
+            "protocol": "vless-reality" if xray_controller is not None else "unconfigured",
+        }
+
+    @app.post("/v1/session")
+    def client_session(body: ClientSessionRequest) -> dict[str, Any]:
+        if len(current.jwt_secret) < 32:
+            raise HTTPException(status_code=503, detail="API client non configurée")
+        try:
+            token = normalize_token(body.token)
+            device = _device_digest(body.deviceId, current)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Format de token invalide") from exc
+        digest = token_digest(token)
+        now = datetime.now(timezone.utc).isoformat()
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM tokens WHERE token_digest=?", (digest,)
+            ).fetchone()
+            if row is None:
+                connection.execute(
+                    "INSERT INTO tokens(token_digest, token_fingerprint, status, created_at, device_digest, device_bound_at) VALUES(?, ?, 'unactivated', ?, ?, ?)",
+                    (digest, token_fingerprint(token), now, device, now),
+                )
+                row = connection.execute(
+                    "SELECT * FROM tokens WHERE token_digest=?", (digest,)
+                ).fetchone()
+            elif row["device_digest"] and not hmac.compare_digest(row["device_digest"], device):
+                raise HTTPException(status_code=409, detail="Ce compte est déjà associé à un autre appareil")
+            elif not row["device_digest"]:
+                connection.execute(
+                    "UPDATE tokens SET device_digest=?, device_bound_at=? WHERE token_digest=?",
+                    (device, now, digest),
+                )
+                row = connection.execute(
+                    "SELECT * FROM tokens WHERE token_digest=?", (digest,)
+                ).fetchone()
+        access = issue_jwt(digest, "client", current, device)
+        return {"ok": True, "accessToken": access, "tokenType": "Bearer", "entitlement": _entitlement(row)}
+
+    @app.get("/v1/me")
+    def client_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        _, _, row = _client_identity(current, current.database_path, authorization)
+        return {"ok": True, "entitlement": _entitlement(row)}
+
+    @app.post("/v1/profile")
+    def client_profile(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        digest, _, row = _client_identity(current, current.database_path, authorization)
+        entitlement = _entitlement(row)
+        if entitlement["status"] != "active":
+            raise HTTPException(status_code=403, detail={"message": "Forfait inactif", "entitlement": entitlement})
+        try:
+            current.validate_profile()
+        except ConfigurationError as exc:
+            raise HTTPException(status_code=503, detail="Profil Xray non configuré") from exc
+        if xray_controller is None:
+            raise HTTPException(status_code=503, detail="Moteur Xray indisponible")
+        if traffic_shaper is None:
+            raise HTTPException(status_code=503, detail="Limiteur de débit serveur non configuré")
+
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            locked = connection.execute(
+                "SELECT * FROM tokens WHERE token_digest=?", (digest,)
+            ).fetchone()
+            if _status(locked) != "active":
+                raise HTTPException(status_code=403, detail="Forfait inactif")
+            if not locked["xray_uuid"]:
+                connection.execute(
+                    "UPDATE tokens SET xray_uuid=?, xray_email=?, xray_mark=id WHERE id=?",
+                    (str(uuid.uuid4()), f"nkc_{digest[:20]}", locked["id"]),
+                )
+                locked = connection.execute("SELECT * FROM tokens WHERE id=?", (locked["id"],)).fetchone()
+            mark = int(locked["xray_mark"])
+            if not 1 <= mark <= 65534:
+                raise HTTPException(status_code=503, detail="Capacité de comptes dépassée")
+            email = str(locked["xray_email"])
+            xray_uuid = str(locked["xray_uuid"])
+            bandwidth = float(locked["bandwidth_mbps"] or 0)
+            active = bool(locked["xray_active"])
+            row_id = int(locked["id"])
+
+        rule_tag, outbound_tag = _rule_tags(email)
+        try:
+            if active:
+                traffic_shaper.apply(mark, bandwidth)
+            else:
+                # Configure the marked egress route and shaping before admitting the user.
+                xray_controller.add_outbound(outbound_tag, mark)
+                xray_controller.add_routing_rule(rule_tag, email, outbound_tag)
+                traffic_shaper.apply(mark, bandwidth)
+                xray_controller.add_user(xray_uuid, email)
+                with connect_database(current.database_path) as connection:
+                    connection.execute("UPDATE tokens SET xray_active=1 WHERE id=?", (row_id,))
+        except Exception as exc:
+            if not active:
+                for cleanup in (
+                    lambda: xray_controller.remove_user(email),
+                    lambda: xray_controller.remove_routing_rule(rule_tag),
+                    lambda: xray_controller.remove_outbound(outbound_tag),
+                    lambda: traffic_shaper.remove(mark),
+                ):
+                    try:
+                        cleanup()
+                    except Exception:
+                        pass
+            raise HTTPException(status_code=503, detail="Provisionnement Xray indisponible") from None
+
+        return {
+            "ok": True,
+            "profile": {
+                "protocol": "vless",
+                "serverHost": current.server_host,
+                "serverPort": current.server_port,
+                "uuid": xray_uuid,
+                "flow": current.xray_flow,
+                "security": "reality",
+                "serverName": current.server_name,
+                "publicKey": current.reality_public_key,
+                "shortId": current.reality_short_id,
+                "fingerprint": "chrome",
+                "transport": "tcp",
+                "allowInsecure": False,
+                "expiresAt": row["expires_at"],
+            },
+            "entitlement": entitlement,
+        }
+
+    @app.post("/admin/login")
+    def admin_login(body: AdminLoginRequest) -> dict[str, Any]:
+        admins = (
+            (current.admin_user, current.admin_password_hash),
+            (current.admin_user_2, current.admin_password_hash_2),
+        )
+        if not any(username and password_hash for username, password_hash in admins) or len(current.jwt_secret) < 32:
+            raise HTTPException(status_code=503, detail="Administration non configurée")
+        admin_username = next(
+            (
+                username
+                for username, password_hash in admins
+                if username
+                and password_hash
+                and hmac.compare_digest(body.username.encode(), username.encode())
+                and verify_password(body.password, password_hash)
+            ),
+            None,
+        )
+        if admin_username is None:
+            raise HTTPException(status_code=401, detail="Identifiants invalides")
+        return {
+            "ok": True,
+            "accessToken": issue_jwt(admin_username, "admin", current),
+            "tokenType": "Bearer",
+            "expiresHours": current.jwt_hours,
+        }
+
+    @app.get("/admin/tokens")
+    def admin_tokens(
+        authorization: str | None = Header(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
+        _admin_identity(current, authorization)
+        with connect_database(current.database_path) as connection:
+            rows = connection.execute(
+                "SELECT * FROM tokens ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+            total = connection.execute("SELECT COUNT(*) FROM tokens").fetchone()[0]
+        items = []
+        for row in rows:
+            item = _entitlement(row)
+            item.update({"id": row["id"], "createdAt": row["created_at"], "activatedByAdmin": bool(row["activated_at"])})
+            items.append(item)
+        return {"ok": True, "items": items, "limit": limit, "offset": offset, "total": total}
+
+    def activate_token(body: AdminActivateRequest, admin: str, token_id: int | None = None) -> dict[str, Any]:
+        try:
+            token = normalize_token(body.token)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Format de token invalide") from exc
+        if float(body.bandwidth_mbps) not in BANDWIDTH_CHOICES:
+            raise HTTPException(status_code=400, detail="Palier de débit invalide")
+        if not body.plan_name.strip():
+            raise HTTPException(status_code=400, detail="Nom de forfait invalide")
+        digest = token_digest(token)
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(days=body.days)
+        fingerprint = token_fingerprint(token)
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT * FROM tokens WHERE token_digest=?", (digest,)).fetchone()
+            if row and row["status"] == "revoked":
+                raise HTTPException(status_code=409, detail="Le token est révoqué; lever la révocation avant réactivation")
+            if token_id is not None and row and int(row["id"]) != token_id:
+                raise HTTPException(status_code=404, detail="Token administrateur introuvable")
+            up = int(row["last_uplink_bytes"] or 0) if row else 0
+            down = int(row["last_downlink_bytes"] or 0) if row else 0
+            email = str(row["xray_email"] or "") if row else ""
+        if row and email and xray_controller is not None:
+            try:
+                stats = xray_controller.query_stats(f"user>>>{email}>>>traffic>>>")
+                up = int(stats.get(f"user>>>{email}>>>traffic>>>uplink", up))
+                down = int(stats.get(f"user>>>{email}>>>traffic>>>downlink", down))
+            except Exception:
+                raise HTTPException(status_code=503, detail="Synchronisation du quota impossible") from None
+        total_gb = UNLIMITED_GB if body.total_gb == 0 or body.total_gb >= 500 else float(body.total_gb)
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """INSERT INTO tokens(token_digest, token_fingerprint, plan_name, total_gb, used_gb,
+                    bandwidth_mbps, activated_at, expires_at, status, created_at, last_uplink_bytes, last_downlink_bytes)
+                    VALUES(?, ?, ?, ?, 0, ?, ?, ?, 'active', ?, ?, ?)
+                    ON CONFLICT(token_digest) DO UPDATE SET token_fingerprint=excluded.token_fingerprint,
+                    plan_name=excluded.plan_name, total_gb=excluded.total_gb, used_gb=0,
+                    bandwidth_mbps=excluded.bandwidth_mbps, activated_at=excluded.activated_at,
+                    expires_at=excluded.expires_at, status='active', last_uplink_bytes=excluded.last_uplink_bytes,
+                    last_downlink_bytes=excluded.last_downlink_bytes""",
+                (digest, fingerprint, body.plan_name.strip(), total_gb, body.bandwidth_mbps,
+                 now.isoformat(), expires.isoformat(), now.isoformat(), up, down),
+            )
+            _audit(connection, admin, "activate", fingerprint)
+            saved = connection.execute("SELECT * FROM tokens WHERE token_digest=?", (digest,)).fetchone()
+        if saved["xray_active"] and traffic_shaper is not None:
+            try:
+                traffic_shaper.apply(int(saved["xray_mark"]), float(body.bandwidth_mbps))
+            except Exception:
+                raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
+        item = _entitlement(saved)
+        item["id"] = saved["id"]
+        return item
+
+    @app.post("/admin/activate")
+    def admin_activate(body: AdminActivateRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        admin = _admin_identity(current, authorization)
+        return {"ok": True, "token": activate_token(body, admin)}
+
+    @app.post("/admin/tokens/{token_id}/activate")
+    def admin_activate_by_id(token_id: int, body: AdminPlanRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        admin = _admin_identity(current, authorization)
+        with connect_database(current.database_path) as connection:
+            row = connection.execute("SELECT token_digest, token_fingerprint FROM tokens WHERE id=?", (token_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Token administrateur introuvable")
+        # The endpoint cannot recover the user's raw token from its digest. It delegates
+        # to the shared activation implementation using the raw token supplied only to
+        # the /admin/activate endpoint. Activation of an existing record uses its id.
+        if not all((body.plan_name.strip(), int(body.bandwidth_mbps) in BANDWIDTH_CHOICES)):
+            raise HTTPException(status_code=400, detail="Forfait ou débit invalide")
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(days=body.days)
+        total = UNLIMITED_GB if body.total_gb == 0 or body.total_gb >= 500 else body.total_gb
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+            if row["status"] == "revoked":
+                raise HTTPException(status_code=409, detail="Lever la révocation avant réactivation")
+            connection.execute(
+                "UPDATE tokens SET plan_name=?, total_gb=?, used_gb=0, bandwidth_mbps=?, activated_at=?, expires_at=?, status='active' WHERE id=?",
+                (body.plan_name.strip(), total, body.bandwidth_mbps, now.isoformat(), expires.isoformat(), token_id),
+            )
+            _audit(connection, admin, "activate", row["token_fingerprint"])
+            saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+        if saved["xray_active"] and traffic_shaper is not None:
+            try:
+                traffic_shaper.apply(int(saved["xray_mark"]), float(body.bandwidth_mbps))
+            except Exception:
+                raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
+        return {"ok": True, "token": _entitlement(saved)}
+
+    def change_token_status(token_id: int, admin: str, revoke: bool) -> dict[str, Any]:
+        if revoke and xray_controller is not None:
+            try:
+                _sync_usage(current, current.database_path, xray_controller, traffic_shaper)
+            except Exception:
+                raise HTTPException(status_code=503, detail="Synchronisation du quota impossible") from None
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Token administrateur introuvable")
+            if revoke:
+                connection.execute("UPDATE tokens SET status='revoked' WHERE id=?", (token_id,))
+                _audit(connection, admin, "revoke", row["token_fingerprint"])
+                saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+            else:
+                restored = "active" if row["expires_at"] else "unactivated"
+                connection.execute("UPDATE tokens SET status=? WHERE id=?", (restored, token_id))
+                _audit(connection, admin, "unrevoke", row["token_fingerprint"])
+                saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+        if revoke and saved["xray_active"] and _deprovision(saved, xray_controller, traffic_shaper):
+            with connect_database(current.database_path) as connection:
+                connection.execute("UPDATE tokens SET xray_active=0 WHERE id=?", (token_id,))
+        return {"ok": True, "token": _entitlement(saved)}
+
+    @app.post("/admin/tokens/{token_id}/revoke")
+    def admin_revoke(token_id: int, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        return change_token_status(token_id, _admin_identity(current, authorization), True)
+
+    @app.post("/admin/tokens/{token_id}/unrevoke")
+    def admin_unrevoke(token_id: int, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        return change_token_status(token_id, _admin_identity(current, authorization), False)
+
+    @app.post("/admin/tokens/{token_id}/reset-device")
+    def admin_reset_device(token_id: int, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        admin = _admin_identity(current, authorization)
+        with connect_database(current.database_path) as connection:
+            row = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Token administrateur introuvable")
+        if row["xray_active"] and not _deprovision(row, xray_controller, traffic_shaper):
+            raise HTTPException(status_code=503, detail="Déconnexion de l’ancien appareil impossible")
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """UPDATE tokens SET device_digest=NULL, device_bound_at=NULL,
+                    xray_uuid=NULL, xray_email=NULL, xray_mark=NULL,
+                    last_uplink_bytes=0, last_downlink_bytes=0, xray_active=0
+                    WHERE id=?""",
+                (token_id,),
+            )
+            _audit(connection, admin, "reset_device", row["token_fingerprint"])
+            saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+        return {"ok": True, "deviceReset": True, "token": _entitlement(saved)}
+
+    @app.get("/admin/settings")
+    def admin_settings(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        _admin_identity(current, authorization)
+        return {"ok": True, "quotaSyncSeconds": _quota_sync_seconds(current.database_path, current.quota_sync_seconds)}
+
+    @app.put("/admin/settings")
+    def admin_update_settings(body: AdminSettingsRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        admin = _admin_identity(current, authorization)
+        with connect_database(current.database_path) as connection:
+            connection.execute(
+                "INSERT INTO app_settings(setting_key, setting_value) VALUES('quota_sync_seconds', ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value",
+                (str(body.quota_sync_seconds),),
+            )
+            _audit(connection, admin, "set_quota_sync_interval", None)
+        return {"ok": True, "quotaSyncSeconds": body.quota_sync_seconds}
+
+    @app.get("/admin/stats")
+    def admin_stats(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        _admin_identity(current, authorization)
+        now = datetime.now(timezone.utc)
+        day = (now - timedelta(days=1)).isoformat()
+        week = (now - timedelta(days=7)).isoformat()
+        with connect_database(current.database_path) as connection:
+            all_tokens = connection.execute("SELECT * FROM tokens").fetchall()
+            today = connection.execute("SELECT COALESCE(SUM(upload_bytes+download_bytes),0) FROM usage_events WHERE created_at>=?", (day,)).fetchone()[0]
+            last_week = connection.execute("SELECT COALESCE(SUM(upload_bytes+download_bytes),0) FROM usage_events WHERE created_at>=?", (week,)).fetchone()[0]
+        token_counts: dict[str, int] = {}
+        for row in all_tokens:
+            status = _status(row)
+            token_counts[status] = token_counts.get(status, 0) + 1
+        active = token_counts.get("active", 0)
+        return {
+            "ok": True,
+            "activeUsers": active,
+            "tokens": token_counts,
+            "gbConsumedDay": float(today) / BYTES_PER_GB,
+            "gbConsumedWeek": float(last_week) / BYTES_PER_GB,
+            "quotaSyncSeconds": _quota_sync_seconds(current.database_path, current.quota_sync_seconds),
+        }
+
+    @app.get("/admin/export.csv")
+    def admin_export(authorization: str | None = Header(default=None)) -> Response:
+        _admin_identity(current, authorization)
+        with connect_database(current.database_path) as connection:
+            rows = connection.execute("SELECT * FROM tokens ORDER BY created_at DESC").fetchall()
+        lines = ["token_fingerprint;created_at;status;plan;quota_gb;used_gb;bandwidth_mbps;expires_at"]
+        for row in rows:
+            values = [
+                str(row["token_fingerprint"]), str(row["created_at"]), _status(row),
+                str(row["plan_name"] or ""), str(row["total_gb"]), str(row["used_gb"]),
+                str(row["bandwidth_mbps"] or ""), str(row["expires_at"] or ""),
+            ]
+            lines.append(";".join(value.replace(";", " ").replace("\n", " ") for value in values))
+        return Response("\ufeff" + "\n".join(lines), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": "attachment; filename=nkc-tokens.csv"})
+
+    return app
+
+
+settings = Settings.from_env()
+app = create_app(settings)
+
+__all__ = [
+    "ConfigurationError", "Settings", "app", "create_app", "initialize_database",
+    "connect_database", "normalize_token", "token_digest", "hash_password",
+    "verify_password", "issue_jwt", "verify_jwt", "_sync_usage",
+]

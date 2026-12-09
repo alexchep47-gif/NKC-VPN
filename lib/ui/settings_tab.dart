@@ -4,10 +4,10 @@ import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
 import '../l10n/app_strings.dart';
-import '../services/admin_stats_service.dart';
 import '../services/settings_store.dart';
 import '../theme/theme_controller.dart';
 import 'about_page.dart';
+import 'admin_login_dialog.dart';
 import 'admin_dashboard.dart';
 import 'language_page.dart';
 import 'recharge_history_page.dart';
@@ -48,39 +48,8 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   Future<void> _openAdminGate() async {
-    final controller = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.adminSpace),
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(
-            labelText: S.adminCode,
-            border: const OutlineInputBorder(),
-          ),
-          obscureText: true,
-          textCapitalization: TextCapitalization.characters,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(S.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(S.enter),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    if (!AdminStatsService.isAdminCode(controller.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(S.accessDenied)),
-      );
-      return;
-    }
+    final ok = await showAdminLoginDialog(context);
+    if (!ok || !mounted) return;
     if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const AdminDashboardPage()),

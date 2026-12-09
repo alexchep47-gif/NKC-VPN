@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
 import '../l10n/app_strings.dart';
-import '../services/admin_user_service.dart';
+import '../services/nkc_api_client.dart';
 import '../services/notification_service.dart';
 import '../services/update_service.dart';
 import 'forfaits_tab.dart';
@@ -85,7 +85,11 @@ class _MainShellState extends State<MainShell> {
       token = 'NKC-${groups.join('-')}';
       await prefs.setString('nkc_token', token);
     }
-    await AdminUserService.instance.ensureRegistered(token);
+    try {
+      await ClientSessionService.instance.open(token);
+    } on NkcApiException {
+      // Le shell reste disponible ; HomeTab réessaiera et affichera l’état réseau.
+    }
     if (mounted) {
       setState(() {
         _token = token;
