@@ -1,12 +1,12 @@
 package com.nkcvpn.nkc_vpn
 
 import android.app.Activity
-import android.content.Intent
 import android.net.VpnService
-import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -14,30 +14,56 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_VPN_PERMISSION = 4101
     }
 
+    private val vpnExecutor = Executors.newSingleThreadExecutor()
     private var pendingVpnPermissionResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "requestVpnPermission" -> requestVpnPermission(result)
-                    "startVpnService" -> {
-                        val serviceIntent = Intent(this, NkcVpnService::class.java)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(serviceIntent)
-                        } else {
-                            startService(serviceIntent)
+                    "getWireGuardPublicKey" -> vpnExecutor.execute {
+                        try {
+                            result.success(WireGuardTunnelManager.publicKey(applicationContext))
+                        } catch (error: Exception) {
+                            result.error("WIREGUARD_KEY_FAILED", error.message, null)
                         }
-                        result.success(true)
                     }
-                    "stopVpnService" -> {
-                        stopService(Intent(this, NkcVpnService::class.java).apply {
-                            action = NkcVpnService.ACTION_STOP
-                        })
-                        result.success(true)
+                    "startWireGuardTunnel" -> {
+                        val configuration = call.arguments as? Map<*, *>
+                        if (configuration == null) {
+                            result.error("WIREGUARD_CONFIG_INVALID", "Configuration manquante.", null)
+                        } else {
+                            vpnExecutor.execute {
+                                try {
+                                    result.success(
+                                        WireGuardTunnelManager.start(applicationContext, configuration),
+                                    )
+                                } catch (error: Exception) {
+                                    result.error(
+                                        "WIREGUARD_START_FAILED",
+                                        error.message ?: "Échec du démarrage WireGuard.",
+                                        null,
+                                    )
+                                }
+                            }
+                        }
                     }
-                    "isVpnServiceRunning" -> result.success(NkcVpnService.running)
+                    "stopVpnService" -> vpnExecutor.execute {
+                        try {
+                            WireGuardTunnelManager.stop(applicationContext)
+                            result.success(null)
+                        } catch (error: Exception) {
+                            result.error("WIREGUARD_STOP_FAILED", error.message, null)
+                        }
+                    }
+                    "isVpnServiceRunning" -> result.success(
+                        WireGuardTunnelManager.isRunning(applicationContext),
+                    )
+                    "latestWireGuardHandshakeEpochMillis" -> vpnExecutor.execute {
+                        result.success(WireGuardTunnelManager.latestHandshakeEpochMillis())
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -60,11 +86,16 @@ class MainActivity : FlutterActivity() {
     }
 
     @Deprecated("Deprecated in Android API, kept for Flutter compatibility")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_VPN_PERMISSION) return
 
         pendingVpnPermissionResult?.success(resultCode == Activity.RESULT_OK)
         pendingVpnPermissionResult = null
+    }
+
+    override fun onDestroy() {
+        vpnExecutor.shutdown()
+        super.onDestroy()
     }
 }

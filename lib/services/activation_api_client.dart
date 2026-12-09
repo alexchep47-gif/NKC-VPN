@@ -11,12 +11,17 @@ class ActivationApiResponse {
   bool get isSuccess => statusCode >= 200 && statusCode < 300;
 }
 
-/// Client défensif pour l’API d’activation et de statut NKC.
+/// Client défensif pour l’API d’activation, de statut et de provisioning NKC.
 class ActivationApiClient {
-  const ActivationApiClient({this.baseUrl = '', this.apiKey = ''});
+  const ActivationApiClient({
+    this.baseUrl = '',
+    this.apiKey = '',
+    this.httpClient,
+  });
 
   final String baseUrl;
   final String apiKey;
+  final http.Client? httpClient;
 
   Future<Map<String, dynamic>?> activate(String token) async {
     final response = await activateResult(token);
@@ -45,8 +50,50 @@ class ActivationApiClient {
     }
     final uri = base.replace(queryParameters: {'token': normalizedToken});
     try {
-      final response = await http
-          .get(uri, headers: _headers())
+      final response = await (httpClient?.get(uri, headers: _headers()) ??
+              http.get(uri, headers: _headers()))
+          .timeout(const Duration(seconds: 8));
+      return ActivationApiResponse(
+        statusCode: response.statusCode,
+        data: _decodeMap(response.body),
+      );
+    } catch (_) {
+      return const ActivationApiResponse(statusCode: 0);
+    }
+  }
+
+  Future<ActivationApiResponse> provisionPeer(
+    String token,
+    String publicKey,
+  ) async {
+    final normalizedToken = _normalizeToken(token);
+    final normalizedKey = publicKey.trim();
+    final uri = _endpoint('/wireguard/peers');
+    if (uri == null ||
+        normalizedToken == null ||
+        !RegExp(r'^[A-Za-z0-9+/]{43}=$').hasMatch(normalizedKey)) {
+      return const ActivationApiResponse(statusCode: 0);
+    }
+    return _post(uri, {'token': normalizedToken, 'publicKey': normalizedKey});
+  }
+
+  Future<ActivationApiResponse> removePeer(String token) async {
+    final normalizedToken = _normalizeToken(token);
+    final uri = _endpoint('/wireguard/peers');
+    if (uri == null || normalizedToken == null) {
+      return const ActivationApiResponse(statusCode: 0);
+    }
+    try {
+      final response = await (httpClient?.delete(
+                uri,
+                headers: _headers(),
+                body: jsonEncode({'token': normalizedToken}),
+              ) ??
+              http.delete(
+                uri,
+                headers: _headers(),
+                body: jsonEncode({'token': normalizedToken}),
+              ))
           .timeout(const Duration(seconds: 8));
       return ActivationApiResponse(
         statusCode: response.statusCode,
@@ -62,8 +109,13 @@ class ActivationApiClient {
     Map<String, dynamic> payload,
   ) async {
     try {
-      final response = await http
-          .post(uri, headers: _headers(), body: jsonEncode(payload))
+      final body = jsonEncode(payload);
+      final response = await (httpClient?.post(
+                uri,
+                headers: _headers(),
+                body: body,
+              ) ??
+              http.post(uri, headers: _headers(), body: body))
           .timeout(const Duration(seconds: 8));
       return ActivationApiResponse(
         statusCode: response.statusCode,

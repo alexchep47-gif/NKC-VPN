@@ -137,7 +137,7 @@ class _HomeTabState extends State<HomeTab> {
     if (_vpnActionInProgress) return;
 
     if (connected) {
-      await _vpnService.disconnect();
+      await _vpnService.disconnect(token: widget.token);
       if (mounted) setState(() => connected = false);
       BandwidthMonitor.instance.stop();
       await NkcNotifications.instance.showVpnStopped();
@@ -160,7 +160,7 @@ class _HomeTabState extends State<HomeTab> {
     setState(() => _vpnActionInProgress = true);
 
     try {
-      final started = await _vpnService.connect();
+      final started = await _vpnService.connect(token: widget.token);
       if (started) {
         BandwidthMonitor.instance.start();
         await NkcNotifications.instance.showVpnStarted();
