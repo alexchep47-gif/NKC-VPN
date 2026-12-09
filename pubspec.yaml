@@ -2,7 +2,7 @@ name: nkc_vpn
 description: "NKC VPN — client Android original, token, forfaits, partage et parrainage."
 publish_to: 'none'
 
-version: 2.6.2+43
+version: 2.6.3+44
 
 environment:
   sdk: ^3.5.0
