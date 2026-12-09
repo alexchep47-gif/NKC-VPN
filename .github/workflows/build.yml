@@ -149,8 +149,8 @@ jobs:
           Path(sys.argv[1]).write_bytes(data)
           PY
           test -s "$keystore"
-          keytool -list -keystore "$keystore" -storepass "$KEYSTORE_PASSWORD" >/dev/null
-          keytool -list -keystore "$keystore" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          keytool -list -keystore "$keystore" -storepass "$KEYSTORE_PASSWORD"
+          keytool -list -keystore "$keystore" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS"
           echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
           echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
