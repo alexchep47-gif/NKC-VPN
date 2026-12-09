@@ -14,7 +14,7 @@ class AppConfig {
   final String apiKey;
 
   /// Configuration injectée au build par --dart-define.
-  static const runtime = AppConfig(
+  static final runtime = AppConfig(
     serverHost: String.fromEnvironment(
       'NKC_SERVER_HOST',
       defaultValue: '[À REMPLIR]',
@@ -27,9 +27,11 @@ class AppConfig {
       'NKC_PROTOCOL',
       defaultValue: '[À REMPLIR]',
     ),
-    apiBaseUrl: String.fromEnvironment(
-      'NKC_API_BASE_URL',
-      defaultValue: '[À REMPLIR]',
+    apiBaseUrl: normalizeApiBaseUrl(
+      const String.fromEnvironment(
+        'NKC_API_BASE_URL',
+        defaultValue: '[À REMPLIR]',
+      ),
     ),
     apiKey: String.fromEnvironment(
       'NKC_API_KEY',
@@ -54,6 +56,20 @@ class AppConfig {
   }
 
   bool get isComplete => missingKeys.isEmpty;
+
+  /// Port HTTPS public réservé à l’API NKC sur le serveur de production.
+  /// Le port 443 sert au service WireGuard/Xray et ne parle pas HTTPS API.
+  static String normalizeApiBaseUrl(String value) {
+    final trimmed = value.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.toLowerCase() != 'nkcvpn.duckdns.org' ||
+        uri.port != 443) {
+      return trimmed;
+    }
+    return uri.replace(port: 8443).toString();
+  }
 
   static bool _isMissing(String value) =>
       value.trim().isEmpty || value.contains('[À REMPLIR');

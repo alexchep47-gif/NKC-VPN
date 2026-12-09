@@ -29,9 +29,11 @@ class VpnService extends ChangeNotifier {
   final ActivationApiClient _apiClient;
   VpnState _state = VpnState.disconnected;
   String? _activeToken;
+  String? _lastErrorMessage;
 
   VpnState get state => _state;
   bool get isConnected => _state == VpnState.connected;
+  String? get lastErrorMessage => _lastErrorMessage;
 
   /// Stages from the same native GoBackend that owns the active tunnel.
   Stream<VpnState> get vpnStageSnapshot {
@@ -102,11 +104,12 @@ class VpnService extends ChangeNotifier {
   }
 
   Future<bool> connect({required String token}) async {
+    _lastErrorMessage = null;
     if (_state == VpnState.connected || _state == VpnState.connecting) {
       return _state == VpnState.connected;
     }
     if (!Platform.isAndroid || token.trim().isEmpty) {
-      _setState(VpnState.error);
+      _fail('Configuration VPN absente ou plateforme non prise en charge.');
       return false;
     }
 
@@ -116,6 +119,7 @@ class VpnService extends ChangeNotifier {
     try {
       final permissionGranted = await requestPermission();
       if (!permissionGranted) {
+        _lastErrorMessage = 'Autorisation VPN refusée sur Android.';
         _setState(VpnState.disconnected);
         return false;
       }
@@ -123,25 +127,26 @@ class VpnService extends ChangeNotifier {
       final publicKey =
           await _channel.invokeMethod<String>('getWireGuardPublicKey');
       if (publicKey == null || publicKey.isEmpty) {
-        _setState(VpnState.error);
+        _fail('Impossible de lire la clé WireGuard de cet appareil.');
         return false;
       }
 
       final provision =
           await _apiClient.provisionPeer(normalizedToken, publicKey);
       if (!provision.isSuccess || provision.data == null) {
-        _setState(VpnState.error);
+        _fail(apiFailureMessage(provision.statusCode));
         return false;
       }
       peerProvisioned = true;
       final wireguard = provision.data!['wireguard'];
       if (wireguard is! Map) {
         await _rollbackPeer(normalizedToken, peerProvisioned);
-        _setState(VpnState.error);
+        _fail('Le serveur n’a pas renvoyé la configuration WireGuard.');
         return false;
       }
 
       final configuration = Map<String, dynamic>.from(wireguard);
+      final tunnelStartedAt = DateTime.now().millisecondsSinceEpoch;
       final started = await _channel.invokeMethod<bool>(
             'startWireGuardTunnel',
             configuration,
@@ -149,52 +154,82 @@ class VpnService extends ChangeNotifier {
           false;
       if (!started) {
         await _rollbackPeer(normalizedToken, peerProvisioned);
-        _setState(VpnState.error);
+        _fail('Android n’a pas pu démarrer le tunnel WireGuard.');
         return false;
       }
 
-      // This status call is deliberately made after tunnel startup. If it
-      // succeeds, the API is reachable through the routed VPN connection.
-      final tunnelProbe = await _apiClient.statusResult(normalizedToken);
       var handshake = 0;
-      if (tunnelProbe.isSuccess) {
-        for (var attempt = 0; attempt < 10 && handshake == 0; attempt++) {
-          await Future<void>.delayed(const Duration(milliseconds: 250));
-          handshake = await _channel.invokeMethod<int>(
-                'latestWireGuardHandshakeEpochMillis',
-              ) ??
-              0;
-        }
+      for (var attempt = 0; attempt < 40; attempt++) {
+        handshake = await _channel.invokeMethod<int>(
+              'latestWireGuardHandshakeEpochMillis',
+            ) ??
+            0;
+        if (isHandshakeFromAttempt(handshake, tunnelStartedAt)) break;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
       }
-      if (!tunnelProbe.isSuccess || handshake <= 0) {
+      if (!isHandshakeFromAttempt(handshake, tunnelStartedAt)) {
         await _stopNativeTunnel();
         await _rollbackPeer(normalizedToken, peerProvisioned);
-        _setState(VpnState.error);
+        _fail(
+          'Aucun handshake WireGuard après 20 secondes. Vérifie Internet, le serveur et l’heure du téléphone.',
+        );
         return false;
       }
 
       _activeToken = normalizedToken;
       _setState(VpnState.connected);
       return true;
-    } on PlatformException {
+    } on PlatformException catch (error) {
       await _stopNativeTunnel();
       await _rollbackPeer(normalizedToken, peerProvisioned);
-      _setState(VpnState.error);
+      _fail(error.message?.trim().isNotEmpty == true
+          ? error.message!.trim()
+          : 'Android a refusé le démarrage du tunnel VPN.');
       return false;
     } on MissingPluginException {
       await _stopNativeTunnel();
       await _rollbackPeer(normalizedToken, peerProvisioned);
-      _setState(VpnState.error);
+      _fail('Le module VPN Android est indisponible dans cette version.');
       return false;
-    } catch (_) {
+    } catch (error) {
       await _stopNativeTunnel();
       await _rollbackPeer(normalizedToken, peerProvisioned);
-      _setState(VpnState.error);
+      _fail('Échec de connexion VPN (${error.runtimeType}).');
       return false;
     }
   }
 
+  static bool isHandshakeFromAttempt(
+          int handshakeEpochMillis, int attemptStartedAtMillis) =>
+      handshakeEpochMillis > 0 &&
+      handshakeEpochMillis >= attemptStartedAtMillis;
+
+  static String apiFailureMessage(int statusCode) {
+    switch (statusCode) {
+      case 0:
+        return 'API NKC injoignable. Vérifie Internet et l’URL HTTPS du serveur.';
+      case 400:
+        return 'La requête de connexion est invalide. Vérifie le token et le compte.';
+      case 401:
+      case 403:
+        return 'La clé API de l’application est refusée par le serveur.';
+      case 404:
+        return 'Token inconnu du serveur. Synchronise ton compte auprès de l’administrateur.';
+      case 409:
+        return 'Ce token est déjà lié à une autre clé WireGuard.';
+      case 410:
+        return 'Le forfait est expiré, révoqué ou sans quota disponible.';
+      case 429:
+        return 'Trop de tentatives auprès du serveur. Attends un peu puis réessaie.';
+      case 503:
+        return 'WireGuard est indisponible ou mal configuré sur le serveur.';
+      default:
+        return 'Le serveur a refusé le provisionnement (HTTP $statusCode).';
+    }
+  }
+
   Future<void> disconnect({String? token}) async {
+    _lastErrorMessage = null;
     await _stopNativeTunnel();
 
     final tokenToRemove = token?.trim().isNotEmpty == true
@@ -223,6 +258,11 @@ class VpnService extends ChangeNotifier {
   }
 
   void markDisconnected() => _setState(VpnState.disconnected);
+
+  void _fail(String message) {
+    _lastErrorMessage = message;
+    _setState(VpnState.error);
+  }
 
   void _setState(VpnState value) {
     if (_state == value) return;
