@@ -264,8 +264,29 @@ def initialize_database(path: Path) -> None:
                 setting_key TEXT PRIMARY KEY,
                 setting_value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS referrals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                referrer_id INTEGER NOT NULL,
+                referred_id INTEGER NOT NULL UNIQUE,
+                code TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                ip_address TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                validated_at TEXT,
+                rewarded_at TEXT,
+                FOREIGN KEY(referrer_id) REFERENCES tokens(id) ON DELETE CASCADE,
+                FOREIGN KEY(referred_id) REFERENCES tokens(id) ON DELETE CASCADE,
+                UNIQUE(referrer_id, code)
+            );
+            CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
+            CREATE INDEX IF NOT EXISTS idx_referrals_code ON referrals(code);
             """
         )
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(tokens)")}
+        if "referral_code" not in columns:
+            connection.execute("ALTER TABLE tokens ADD COLUMN referral_code TEXT")
+            connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_referral_code ON tokens(referral_code)")
         connection.execute(
             "INSERT OR IGNORE INTO app_settings(setting_key, setting_value) VALUES('quota_sync_seconds', ?)",
             ("60",),
@@ -281,6 +302,10 @@ def initialize_database(path: Path) -> None:
 class ClientSessionRequest(BaseModel):
     token: str = Field(min_length=1, max_length=128)
     deviceId: str = Field(min_length=16, max_length=256)
+
+
+class ReferralCodeRequest(BaseModel):
+    code: str = Field(min_length=8, max_length=32)
 
 
 class AdminLoginRequest(BaseModel):
@@ -354,6 +379,51 @@ def _entitlement(row: sqlite3.Row) -> dict[str, Any]:
         "unlimited": unlimited,
         "bandwidthMbps": row["bandwidth_mbps"],
         "expiresAt": row["expires_at"],
+        "referralCode": row["referral_code"] if "referral_code" in row.keys() else None,
+    }
+
+
+def _new_referral_code(connection: sqlite3.Connection) -> str:
+    for _ in range(20):
+        code = "NKC-" + secrets.token_hex(3).upper()
+        if connection.execute("SELECT 1 FROM tokens WHERE referral_code=?", (code,)).fetchone() is None:
+            return code
+    raise HTTPException(status_code=503, detail="Génération du code de parrainage impossible")
+
+
+def _referral_link(code: str) -> str:
+    return f"https://nkcvpn.duckdns.org:2053/panel/?ref={code}"
+
+
+def _month_start() -> str:
+    now = datetime.now(timezone.utc)
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+
+
+def _referral_stats(connection: sqlite3.Connection, token_id: int) -> dict[str, Any]:
+    row = connection.execute("SELECT referral_code FROM tokens WHERE id=?", (token_id,)).fetchone()
+    code = str(row[0]) if row and row[0] else ""
+    items = connection.execute(
+        "SELECT status, created_at, validated_at, rewarded_at FROM referrals WHERE referrer_id=? ORDER BY created_at DESC",
+        (token_id,),
+    ).fetchall()
+    rewarded_month = connection.execute(
+        "SELECT COUNT(*) FROM referrals WHERE referrer_id=? AND status='rewarded' AND rewarded_at>=?",
+        (token_id, _month_start()),
+    ).fetchone()[0]
+    return {
+        "code": code,
+        "link": _referral_link(code) if code else None,
+        "total": len(items),
+        "active": sum(1 for item in items if item["status"] in ("validated", "rewarded")),
+        "rewardsDays": int(rewarded_month) * 2,
+        "rewardsDaysThisMonth": min(int(rewarded_month) * 2, 30),
+        "monthlyCapDays": 30,
+        "history": [
+            {"status": item["status"], "createdAt": item["created_at"],
+             "validatedAt": item["validated_at"], "rewardedAt": item["rewarded_at"]}
+            for item in items
+        ],
     }
 
 
@@ -578,9 +648,10 @@ def create_app(
                 "SELECT * FROM tokens WHERE token_digest=?", (digest,)
             ).fetchone()
             if row is None:
+                referral_code = _new_referral_code(connection)
                 connection.execute(
-                    "INSERT INTO tokens(token_digest, token_fingerprint, status, created_at, device_digest, device_bound_at) VALUES(?, ?, 'unactivated', ?, ?, ?)",
-                    (digest, token_fingerprint(token), now, device, now),
+                    "INSERT INTO tokens(token_digest, token_fingerprint, status, created_at, device_digest, device_bound_at, referral_code) VALUES(?, ?, 'unactivated', ?, ?, ?, ?)",
+                    (digest, token_fingerprint(token), now, device, now, referral_code),
                 )
                 row = connection.execute(
                     "SELECT * FROM tokens WHERE token_digest=?", (digest,)
@@ -602,6 +673,84 @@ def create_app(
     def client_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         _, _, row = _client_identity(current, current.database_path, authorization)
         return {"ok": True, "entitlement": _entitlement(row)}
+
+    @app.post("/api/referral/apply")
+    def referral_apply(
+        body: ReferralCodeRequest,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        digest, device, row = _client_identity(current, current.database_path, authorization)
+        code = body.code.strip().upper()
+        with connect_database(current.database_path) as connection:
+            referrer = connection.execute(
+                "SELECT id FROM tokens WHERE referral_code=?", (code,)
+            ).fetchone()
+            if referrer is None:
+                raise HTTPException(status_code=404, detail="Code de parrainage invalide")
+            if int(referrer[0]) == int(row["id"]):
+                raise HTTPException(status_code=409, detail="Auto-parrainage interdit")
+            if connection.execute(
+                "SELECT 1 FROM referrals WHERE referred_id=?", (row["id"],)
+            ).fetchone():
+                raise HTTPException(status_code=409, detail="Ce compte a déjà un parrain")
+            if connection.execute(
+                "SELECT 1 FROM referrals WHERE device_id=?", (device,)
+            ).fetchone():
+                raise HTTPException(status_code=409, detail="Cet appareil a déjà utilisé un parrainage")
+            now = datetime.now(timezone.utc).isoformat()
+            connection.execute(
+                "INSERT INTO referrals(referrer_id, referred_id, code, device_id, status, created_at) VALUES(?, ?, ?, ?, 'pending', ?)",
+                (referrer[0], row["id"], code, device, now),
+            )
+        return {"ok": True, "status": "pending", "code": code}
+
+    @app.post("/api/referral/validate")
+    def referral_validate(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        _, _, row = _client_identity(current, current.database_path, authorization)
+        with connect_database(current.database_path) as connection:
+            referral = connection.execute(
+                "SELECT * FROM referrals WHERE referred_id=?", (row["id"],)
+            ).fetchone()
+            if referral is None:
+                return {"ok": True, "status": "none", "rewarded": False}
+            if referral["status"] == "rewarded":
+                return {"ok": True, "status": "rewarded", "rewarded": False}
+            if _status(row) != "active" or not row["xray_active"]:
+                raise HTTPException(status_code=409, detail="Le filleul doit être actif et connecté au VPN")
+            month_start = _month_start()
+            rewarded_count = connection.execute(
+                "SELECT COUNT(*) FROM referrals WHERE referrer_id=? AND status='rewarded' AND rewarded_at>=?",
+                (referral["referrer_id"], month_start),
+            ).fetchone()[0]
+            now = datetime.now(timezone.utc).isoformat()
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE tokens SET expires_at=datetime(expires_at, '+3 days') WHERE id=? AND expires_at IS NOT NULL",
+                (row["id"],),
+            )
+            if rewarded_count * 2 < 30:
+                connection.execute(
+                    "UPDATE tokens SET expires_at=datetime(expires_at, '+2 days') WHERE id=? AND expires_at IS NOT NULL",
+                    (referral["referrer_id"],),
+                )
+            connection.execute(
+                "UPDATE referrals SET status='rewarded', validated_at=?, rewarded_at=? WHERE id=?",
+                (now, now, referral["id"]),
+            )
+        return {"ok": True, "status": "rewarded", "rewarded": True, "filleulDays": 3, "parrainDays": 2 if rewarded_count * 2 < 30 else 0}
+
+    @app.get("/api/referral/stats")
+    def referral_stats(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        _, _, row = _client_identity(current, current.database_path, authorization)
+        with connect_database(current.database_path) as connection:
+            return {"ok": True, **_referral_stats(connection, int(row["id"]))}
+
+    @app.get("/api/referral/history")
+    def referral_history(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        _, _, row = _client_identity(current, current.database_path, authorization)
+        with connect_database(current.database_path) as connection:
+            stats = _referral_stats(connection, int(row["id"]))
+        return {"ok": True, "items": stats["history"]}
 
     @app.post("/v1/profile")
     def client_profile(authorization: str | None = Header(default=None)) -> dict[str, Any]:

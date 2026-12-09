@@ -2,8 +2,11 @@
 
 Client Android **NKC VPN** — Xray VLESS + REALITY, forfaits administrés côté serveur.
 
-**Site :** [https://alexchep47-gif.github.io/NKC-VPN/](https://alexchep47-gif.github.io/NKC-VPN/)  
+**Site :** [https://alexchep47-gif.github.io/NKC-VPN/](https://alexchep47-gif.github.io/NKC-VPN/)
+
 **Dernière APK :** [Releases / Latest](https://github.com/alexchep47-gif/NKC-VPN/releases/latest)
+
+**API configurée :** `https://nkcvpn.duckdns.org:2053/panel/`
 
 Slogan : *Un VPN rapide, stable et simple.*
 
@@ -24,7 +27,7 @@ Android 9+ · APK < 70 Mo.
 - Accueil = **Connecter** (1 action principale)
 - Forfaits officiels (BEST SELLER 5 Go / 3 jours / 500 F mis en avant)
 - Paramètres : token, partage, mode sombre, langue, support
-- Parrainage 5 amis = 1 Go
+- Parrainage serveur : code unique, application, validation au premier accès VPN et historique
 - Notifications (connexion, quota 50 %, expiration, mises à jour)
 
 ## Développement
@@ -39,7 +42,9 @@ python3 -m unittest discover -s server -p 'test_*.py'
 
 `.env.example` décrit uniquement les variables privées du backend VPS. Ne jamais committer `.env`, les identifiants admin en clair, les secrets JWT ou l’AAR libXray. La CI télécharge l’AAR officiel et contrôle son SHA-256 avant de compiler l’APK.
 
-Le workflow GitHub Actions valide et dépose un artefact candidat. Il ne crée pas de release et ne modifie pas le tag historique `v2.5.9`. Le tunnel n’est considéré comme validé qu’après un build Android vert et un essai réel sur appareil.
+Les routes de l’application sont celles du backend NKC VPN (`/v1/*` et `/api/referral/*`). L’URL `/panel/` désigne le chemin public configuré par le VPS ; l’interface d’administration x-ui ne remplace pas le backend métier NKC VPN.
+
+Le workflow GitHub Actions valide et dépose un artefact candidat. Le tunnel n’est considéré comme validé qu’après un build Android vert et un essai réel sur appareil. Le partage hotspot complet dépend aussi du forwarding/NAT Android ; les routes VPN ne suffisent pas à elles seules à faire entrer le trafic des clients tethering dans un `VpnService`.
 
 ## GitHub Pages
 

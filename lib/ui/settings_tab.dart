@@ -11,6 +11,7 @@ import 'admin_login_dialog.dart';
 import 'admin_dashboard.dart';
 import 'language_page.dart';
 import 'recharge_history_page.dart';
+import 'referral_page.dart';
 import 'support_page.dart';
 
 class SettingsTab extends StatefulWidget {
@@ -140,7 +141,9 @@ class _SettingsTabState extends State<SettingsTab> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                  onTap: _inviteFriend,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ReferralPage()),
+                  ),
                 ),
               ],
             ),

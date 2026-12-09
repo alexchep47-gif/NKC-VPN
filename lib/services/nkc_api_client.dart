@@ -178,6 +178,30 @@ class ClientSessionService {
     }
   }
 
+  Future<Map<String, dynamic>> applyReferral(String code) async {
+    final bearer = _accessToken;
+    if (bearer == null) throw const NkcApiException(401, 'Session utilisateur absente.');
+    return _api.post('/api/referral/apply', bearer: bearer, body: {'code': code});
+  }
+
+  Future<Map<String, dynamic>> validateReferral() async {
+    final bearer = _accessToken;
+    if (bearer == null) throw const NkcApiException(401, 'Session utilisateur absente.');
+    return _api.post('/api/referral/validate', bearer: bearer);
+  }
+
+  Future<Map<String, dynamic>> referralStats() async {
+    final bearer = _accessToken;
+    if (bearer == null) throw const NkcApiException(401, 'Session utilisateur absente.');
+    return _api.get('/api/referral/stats', bearer: bearer);
+  }
+
+  Future<Map<String, dynamic>> referralHistory() async {
+    final bearer = _accessToken;
+    if (bearer == null) throw const NkcApiException(401, 'Session utilisateur absente.');
+    return _api.get('/api/referral/history', bearer: bearer);
+  }
+
   void clear() {
     _accessToken = null;
     _entitlement = null;

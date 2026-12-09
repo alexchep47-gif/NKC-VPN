@@ -220,6 +220,38 @@ class ApiIntegrationTests(unittest.TestCase):
             headers = {"Authorization": f"Bearer {response.json()['accessToken']}"}
             self.assertEqual(client.get("/admin/stats", headers=headers).status_code, 200)
 
+    def test_referral_apply_validate_stats_and_history(self):
+        referrer_headers = self.create_client_session(
+            device_id="referrer-device-0001", token=TOKEN
+        )
+        referrer = self.client.get("/v1/me", headers=referrer_headers).json()["entitlement"]
+        self.activate(token=TOKEN, quota_gb=5, rate=10)
+
+        referred_token = "NKC-ZZZZ-YYYY-XXXX-WWWW-VVVV-UUUU"
+        referred_headers = self.create_client_session(
+            device_id="referred-device-0001", token=referred_token
+        )
+        applied = self.client.post(
+            "/api/referral/apply",
+            headers=referred_headers,
+            json={"code": referrer["referralCode"]},
+        )
+        self.assertEqual(applied.status_code, 200, applied.text)
+        self.activate(token=referred_token, quota_gb=5, rate=10)
+        profile = self.client.post("/v1/profile", headers=referred_headers)
+        self.assertEqual(profile.status_code, 200, profile.text)
+        validated = self.client.post("/api/referral/validate", headers=referred_headers)
+        self.assertEqual(validated.status_code, 200, validated.text)
+        self.assertTrue(validated.json()["rewarded"])
+
+        stats = self.client.get("/api/referral/stats", headers=referrer_headers)
+        self.assertEqual(stats.status_code, 200, stats.text)
+        self.assertEqual(stats.json()["total"], 1)
+        self.assertEqual(stats.json()["active"], 1)
+        history = self.client.get("/api/referral/history", headers=referrer_headers)
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(history.json()["items"][0]["status"], "rewarded")
+
 
 if __name__ == "__main__":
     unittest.main()

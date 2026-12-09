@@ -102,6 +102,10 @@ class NkcVpnService : VpnService() {
                 .addAddress("10.255.0.1", 32)
                 .addAddress("fd00:6e6b:63::1", 128)
                 .addRoute("0.0.0.0", 0)
+                // Android hotspot ranges. These routes keep them explicit in the
+                // VPN builder; actual tethering forwarding/NAT remains OS-controlled.
+                .addRoute("192.168.43.0", 24)
+                .addRoute("192.168.49.0", 24)
                 .addRoute("::", 0)
                 .addDnsServer("1.1.1.1")
                 .addDnsServer("2606:4700:4700::1111")

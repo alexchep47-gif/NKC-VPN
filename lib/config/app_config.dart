@@ -2,7 +2,7 @@ class AppConfig {
   const AppConfig({
     this.apiBaseUrl = const String.fromEnvironment(
       'NKC_API_BASE_URL',
-      defaultValue: 'https://nkcvpn.duckdns.org:8443',
+      defaultValue: 'https://nkcvpn.duckdns.org:2053/panel/',
     ),
   });
 
