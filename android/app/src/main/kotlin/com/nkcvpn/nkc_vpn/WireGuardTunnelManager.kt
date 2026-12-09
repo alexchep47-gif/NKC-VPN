@@ -28,12 +28,14 @@ object WireGuardTunnelManager {
 
     @Volatile private var backend: GoBackend? = null
     @Volatile private var running = false
+    @Volatile private var stageListener: ((String) -> Unit)? = null
 
     private val tunnel = object : Tunnel {
         override fun getName(): String = TUNNEL_NAME
 
         override fun onStateChange(newState: Tunnel.State) {
             running = newState == Tunnel.State.UP
+            emitStage(if (running) "connecting" else "disconnected")
         }
     }
 
@@ -50,16 +52,19 @@ object WireGuardTunnelManager {
         val parsed = Config.parse(BufferedReader(StringReader(configuration)))
         val state = getBackend(context).setState(tunnel, Tunnel.State.UP, parsed)
         running = state == Tunnel.State.UP
+        emitStage(if (running) "connecting" else "disconnected")
         return running
     }
 
     @Synchronized
     fun stop(context: Context): Boolean {
         val current = backend
+        emitStage("disconnecting")
         if (current != null && current.getState(tunnel) == Tunnel.State.UP) {
             current.setState(tunnel, Tunnel.State.DOWN, null)
         }
         running = false
+        emitStage("disconnected")
         return true
     }
 
@@ -72,14 +77,34 @@ object WireGuardTunnelManager {
         }
     }
 
+    fun setStageListener(listener: ((String) -> Unit)?) {
+        stageListener = listener
+        listener?.invoke(if (isRunningState()) "connecting" else "disconnected")
+    }
+
+    private fun isRunningState(): Boolean {
+        val current = backend ?: return running
+        return try {
+            current.getState(tunnel) == Tunnel.State.UP
+        } catch (_: Exception) {
+            running
+        }
+    }
+
+    private fun emitStage(stage: String) {
+        stageListener?.invoke(stage)
+    }
+
     fun latestHandshakeEpochMillis(): Long {
         val current = backend ?: return 0L
         return try {
             if (current.getState(tunnel) != Tunnel.State.UP) return 0L
             val statistics: Statistics = current.getStatistics(tunnel)
-            statistics.peers()
+            val handshake = statistics.peers()
                 .mapNotNull { peerKey -> statistics.peer(peerKey)?.latestHandshakeEpochMillis() }
                 .maxOrNull() ?: 0L
+            if (handshake > 0L) emitStage("connected")
+            handshake
         } catch (_: Exception) {
             0L
         }

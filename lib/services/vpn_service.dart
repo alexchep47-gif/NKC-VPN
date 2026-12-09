@@ -24,6 +24,7 @@ class VpnService extends ChangeNotifier {
   static final VpnService instance = VpnService._internal();
 
   static const MethodChannel _channel = MethodChannel('nkc.vpn/permissions');
+  static const EventChannel _stageChannel = EventChannel('nkc.vpn/stages');
 
   final ActivationApiClient _apiClient;
   VpnState _state = VpnState.disconnected;
@@ -31,6 +32,35 @@ class VpnService extends ChangeNotifier {
 
   VpnState get state => _state;
   bool get isConnected => _state == VpnState.connected;
+
+  /// Stages from the same native GoBackend that owns the active tunnel.
+  Stream<VpnState> get vpnStageSnapshot {
+    if (!Platform.isAndroid) return const Stream<VpnState>.empty();
+    return _stageChannel
+        .receiveBroadcastStream()
+        .map(stateForNativeStage)
+        .where((state) => state != null)
+        .cast<VpnState>();
+  }
+
+  static VpnState? stateForNativeStage(Object? stage) {
+    switch (stage?.toString().toLowerCase()) {
+      case 'connecting':
+        return VpnState.connecting;
+      case 'connected':
+        return VpnState.connected;
+      case 'disconnecting':
+      case 'disconnected':
+        return VpnState.disconnected;
+      default:
+        return null;
+    }
+  }
+
+  void applyNativeStage(Object? stage) {
+    final nextState = stateForNativeStage(stage);
+    if (nextState != null) _setState(nextState);
+  }
 
   Future<void> refresh() async {
     if (!Platform.isAndroid) return;

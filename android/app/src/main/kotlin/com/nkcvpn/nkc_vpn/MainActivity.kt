@@ -5,17 +5,20 @@ import android.net.VpnService
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "nkc.vpn/permissions"
+        private const val STAGE_CHANNEL = "nkc.vpn/stages"
         private const val REQUEST_VPN_PERMISSION = 4101
     }
 
     private val vpnExecutor = Executors.newSingleThreadExecutor()
     private var pendingVpnPermissionResult: MethodChannel.Result? = null
+    @Volatile private var stageEventSink: EventChannel.EventSink? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -67,6 +70,20 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, STAGE_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    stageEventSink = events
+                    WireGuardTunnelManager.setStageListener { stage ->
+                        runOnUiThread { stageEventSink?.success(stage) }
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    stageEventSink = null
+                    WireGuardTunnelManager.setStageListener(null)
+                }
+            })
     }
 
     private fun requestVpnPermission(result: MethodChannel.Result) {
@@ -95,6 +112,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        stageEventSink = null
+        WireGuardTunnelManager.setStageListener(null)
         vpnExecutor.shutdown()
         super.onDestroy()
     }
