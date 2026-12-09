@@ -120,9 +120,10 @@ class _PartageTabState extends State<PartageTab> {
                       ),
                       FilledButton.tonal(
                         onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(context);
                           if (_ip != null) await _share.copyProxyConfig(_ip!);
                           if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          messenger.showSnackBar(
                             SnackBar(content: Text(S.isEn ? 'Proxy copied' : 'Proxy copié')),
                           );
                         },
