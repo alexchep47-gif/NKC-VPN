@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -106,12 +107,18 @@ class ClientSessionService {
   static final ClientSessionService instance = ClientSessionService._();
 
   static const _deviceKey = 'nkc_device_id';
-  final NkcApiClient _api = NkcApiClient.instance;
+  NkcApiClient _api = NkcApiClient.instance;
   String? _accessToken;
   Map<String, dynamic>? _entitlement;
 
   String? get accessToken => _accessToken;
   Map<String, dynamic>? get entitlement => _entitlement;
+
+  @visibleForTesting
+  void useApiForTesting(NkcApiClient api) {
+    _api = api;
+    clear();
+  }
 
   Future<Map<String, dynamic>> open(String token) async {
     final prefs = await SharedPreferences.getInstance();
