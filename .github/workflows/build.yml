@@ -136,7 +136,7 @@ jobs:
           import sys
           from pathlib import Path
 
-          raw = ''.join(os.environ['KEYSTORE_B64'].split())
+          raw = ''.join(os.environ['KEYSTORE_B64'].split()).rstrip('=')
           if not raw or any(char not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=' for char in raw):
               raise SystemExit('ANDROID_KEYSTORE_BASE64 contient des caractères invalides')
           raw += '=' * ((4 - len(raw) % 4) % 4)
