@@ -2,7 +2,16 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-/// Client minimal et défensif pour l’API d’activation NKC.
+class ActivationApiResponse {
+  const ActivationApiResponse({required this.statusCode, this.data});
+
+  final int statusCode;
+  final Map<String, dynamic>? data;
+
+  bool get isSuccess => statusCode >= 200 && statusCode < 300;
+}
+
+/// Client défensif pour l’API d’activation et de statut NKC.
 class ActivationApiClient {
   const ActivationApiClient({this.baseUrl = '', this.apiKey = ''});
 
@@ -10,12 +19,62 @@ class ActivationApiClient {
   final String apiKey;
 
   Future<Map<String, dynamic>?> activate(String token) async {
-    final normalizedToken = token.trim().toUpperCase();
-    final uri = _endpoint('/activate');
-    if (uri == null || normalizedToken.isEmpty || normalizedToken.length > 128) {
-      return null;
-    }
+    final response = await activateResult(token);
+    return response.isSuccess ? response.data : null;
+  }
 
+  Future<ActivationApiResponse> activateResult(String token) async {
+    final normalizedToken = _normalizeToken(token);
+    final uri = _endpoint('/activate');
+    if (uri == null || normalizedToken == null) {
+      return const ActivationApiResponse(statusCode: 0);
+    }
+    return _post(uri, {'token': normalizedToken});
+  }
+
+  Future<Map<String, dynamic>?> status(String token) async {
+    final response = await statusResult(token);
+    return response.isSuccess ? response.data : null;
+  }
+
+  Future<ActivationApiResponse> statusResult(String token) async {
+    final normalizedToken = _normalizeToken(token);
+    final base = _endpoint('/status');
+    if (base == null || normalizedToken == null) {
+      return const ActivationApiResponse(statusCode: 0);
+    }
+    final uri = base.replace(queryParameters: {'token': normalizedToken});
+    try {
+      final response = await http
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 8));
+      return ActivationApiResponse(
+        statusCode: response.statusCode,
+        data: _decodeMap(response.body),
+      );
+    } catch (_) {
+      return const ActivationApiResponse(statusCode: 0);
+    }
+  }
+
+  Future<ActivationApiResponse> _post(
+    Uri uri,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final response = await http
+          .post(uri, headers: _headers(), body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 8));
+      return ActivationApiResponse(
+        statusCode: response.statusCode,
+        data: _decodeMap(response.body),
+      );
+    } catch (_) {
+      return const ActivationApiResponse(statusCode: 0);
+    }
+  }
+
+  Map<String, String> _headers() {
     final headers = <String, String>{
       'Accept': 'application/json',
       'Content-Type': 'application/json',
@@ -23,21 +82,13 @@ class ActivationApiClient {
     if (apiKey.trim().isNotEmpty && !_isPlaceholder(apiKey)) {
       headers['Authorization'] = 'Bearer ${apiKey.trim()}';
     }
+    return headers;
+  }
 
-    try {
-      final response = await http
-          .post(
-            uri,
-            headers: headers,
-            body: jsonEncode({'token': normalizedToken}),
-          )
-          .timeout(const Duration(seconds: 8));
-      if (response.statusCode < 200 || response.statusCode >= 300) return null;
-      final decoded = jsonDecode(response.body);
-      return decoded is Map<String, dynamic> ? decoded : null;
-    } catch (_) {
-      return null;
-    }
+  String? _normalizeToken(String value) {
+    final normalized = value.trim().toUpperCase();
+    if (normalized.isEmpty || normalized.length > 128) return null;
+    return normalized;
   }
 
   Uri? _endpoint(String path) {
@@ -47,7 +98,21 @@ class ActivationApiClient {
     if (parsed == null || parsed.scheme != 'https' || parsed.host.isEmpty) {
       return null;
     }
-    return parsed.replace(path: '${parsed.path.replaceFirst(RegExp(r'/$'), '')}$path');
+    return parsed.replace(
+      path: '${parsed.path.replaceFirst(RegExp(r'/$'), '')}$path',
+    );
+  }
+
+  static Map<String, dynamic>? _decodeMap(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) return null;
+      final detail = decoded['detail'];
+      if (detail is Map<String, dynamic>) return detail;
+      return decoded;
+    } catch (_) {
+      return null;
+    }
   }
 
   static bool _isPlaceholder(String value) => value.contains('[À REMPLIR');

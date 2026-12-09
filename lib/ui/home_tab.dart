@@ -7,6 +7,7 @@ import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/bandwidth_monitor.dart';
 import '../services/notification_service.dart';
+import '../services/plan_sync_service.dart';
 import '../services/vpn_service.dart';
 import 'bandwidth_wave.dart';
 import 'plan_confirm.dart';
@@ -31,6 +32,7 @@ class _HomeTabState extends State<HomeTab> {
   bool _expiredNotified = false;
   final VpnService _vpnService = VpnService.instance;
   bool _vpnActionInProgress = false;
+  bool _syncInProgress = false;
   Timer? _planPoll;
 
   bool get _isUnlimitedPlan {
@@ -45,7 +47,7 @@ class _HomeTabState extends State<HomeTab> {
     _loadPlanState();
     _vpnService.addListener(_onVpnStateChanged);
     BandwidthMonitor.instance.addListener(_onBw);
-    _planPoll = Timer.periodic(const Duration(seconds: 4), (_) => _loadPlanState());
+    _planPoll = Timer.periodic(const Duration(seconds: 30), (_) => _loadPlanState());
   }
 
   void _onBw() {
@@ -67,18 +69,26 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _loadPlanState() async {
+    if (_syncInProgress) return;
+    _syncInProgress = true;
     final prefs = await SharedPreferences.getInstance();
-    final remaining = prefs.getDouble('nkc_remaining_gb') ?? 0;
-    final used = prefs.getDouble('nkc_used_gb') ?? 0;
-    final total = prefs.getDouble('nkc_total_gb') ?? (remaining + used);
-    final exp = prefs.getString('nkc_expires_at');
-    final name = prefs.getString('nkc_plan_name');
-    final active = prefs.getBool('nkc_has_plan') ?? false;
-    final just = prefs.getBool('nkc_plan_just_activated') ?? false;
+    final wasActive = prefs.getBool('nkc_has_plan') ?? false;
+    await PlanSyncService.instance.refresh(widget.token);
+    final refreshedPrefs = await SharedPreferences.getInstance();
+    final remaining = refreshedPrefs.getDouble('nkc_remaining_gb') ?? 0;
+    final used = refreshedPrefs.getDouble('nkc_used_gb') ?? 0;
+    final total = refreshedPrefs.getDouble('nkc_total_gb') ?? (remaining + used);
+    final exp = refreshedPrefs.getString('nkc_expires_at');
+    final name = refreshedPrefs.getString('nkc_plan_name');
+    final active = refreshedPrefs.getBool('nkc_has_plan') ?? false;
+    final just = refreshedPrefs.getBool('nkc_plan_just_activated') ?? false;
     if (just) {
-      await prefs.setBool('nkc_plan_just_activated', false);
+      await refreshedPrefs.setBool('nkc_plan_just_activated', false);
     }
-    if (!mounted) return;
+    if (!mounted) {
+      _syncInProgress = false;
+      return;
+    }
     setState(() {
       remainingGb = remaining;
       usedGb = used;
@@ -87,24 +97,32 @@ class _HomeTabState extends State<HomeTab> {
       planName = name;
       hasActivePlan = active;
     });
+    if (!wasActive && active && name != null) {
+      await NkcNotifications.instance.showPlanActivated(
+        planName: name,
+        gbLabel: S.formatGb(total),
+      );
+    }
     await _evaluateQuotaNotifications();
+    _syncInProgress = false;
   }
 
   Future<void> _evaluateQuotaNotifications() async {
     if (!hasActivePlan || _isUnlimitedPlan) return;
     if (expiresAt != null) {
       try {
+        final parsedIso = DateTime.tryParse(expiresAt!);
         final parts = expiresAt!.split('/');
-        if (parts.length >= 3) {
-          final d = DateTime(
-            int.parse(parts[2].split(' ').first),
-            int.parse(parts[1]),
-            int.parse(parts[0]),
-          );
-          if (d.isBefore(DateTime.now()) && !_expiredNotified) {
-            _expiredNotified = true;
-            await NkcNotifications.instance.showPlanExpired();
-          }
+        final d = parsedIso ?? (parts.length >= 3
+            ? DateTime(
+                int.parse(parts[2].split(' ').first),
+                int.parse(parts[1]),
+                int.parse(parts[0]),
+              )
+            : null);
+        if (d != null && d.isBefore(DateTime.now()) && !_expiredNotified) {
+          _expiredNotified = true;
+          await NkcNotifications.instance.showPlanExpired();
         }
       } catch (_) {}
     }

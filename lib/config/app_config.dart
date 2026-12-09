@@ -13,6 +13,30 @@ class AppConfig {
   final String apiBaseUrl;
   final String apiKey;
 
+  /// Configuration injectée au build par --dart-define.
+  static const runtime = AppConfig(
+    serverHost: String.fromEnvironment(
+      'NKC_SERVER_HOST',
+      defaultValue: '[À REMPLIR]',
+    ),
+    serverPort: String.fromEnvironment(
+      'NKC_SERVER_PORT',
+      defaultValue: '[À REMPLIR]',
+    ),
+    protocol: String.fromEnvironment(
+      'NKC_PROTOCOL',
+      defaultValue: '[À REMPLIR]',
+    ),
+    apiBaseUrl: String.fromEnvironment(
+      'NKC_API_BASE_URL',
+      defaultValue: '[À REMPLIR]',
+    ),
+    apiKey: String.fromEnvironment(
+      'NKC_API_KEY',
+      defaultValue: '[À REMPLIR]',
+    ),
+  );
+
   bool get canConnect =>
       !_isMissing(serverHost) &&
       !_isMissing(serverPort) &&
