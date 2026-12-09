@@ -6,6 +6,7 @@ import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/admin_stats_service.dart';
 import '../services/settings_store.dart';
+import '../services/share_connection_service.dart';
 import '../theme/theme_controller.dart';
 import 'about_page.dart';
 import 'admin_dashboard.dart';
@@ -23,6 +24,41 @@ class SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<SettingsTab> {
   final _store = SettingsStore.instance;
+  final _share = ShareConnectionService.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _share.addListener(_onShareChanged);
+  }
+
+  void _onShareChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _share.removeListener(_onShareChanged);
+    super.dispose();
+  }
+
+  Future<void> _toggleShare(bool enabled) async {
+    final started = await _share.setEnabled(enabled);
+    if (!mounted) return;
+    setState(() {});
+    if (!started) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _share.lastErrorMessage ??
+                (S.isEn
+                    ? 'Could not start the proxy.'
+                    : 'Impossible de démarrer le proxy.'),
+          ),
+        ),
+      );
+    }
+  }
 
   Future<void> _copyToken() async {
     await Clipboard.setData(ClipboardData(text: widget.token));
@@ -84,7 +120,8 @@ class _SettingsTabState extends State<SettingsTab> {
     if (!mounted) return;
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(saved ? S.sponsorCodeSaved : S.sponsorCodeInvalid)),
+      SnackBar(
+          content: Text(saved ? S.sponsorCodeSaved : S.sponsorCodeInvalid)),
     );
   }
 
@@ -201,31 +238,31 @@ class _SettingsTabState extends State<SettingsTab> {
                           child: Text(S.getBonus),
                         )
                       : _store.hasReferralBadge
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: kGreen.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Text(
-                            '1 Go',
-                            style: TextStyle(
-                              color: kGreen,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: kGreen.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Text(
+                                '1 Go',
+                                style: TextStyle(
+                                  color: kGreen,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            )
+                          : Text(
+                              '${_store.referralCount}/5',
+                              style: TextStyle(
+                                color: muted,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                        )
-                      : Text(
-                          '${_store.referralCount}/5',
-                          style: TextStyle(
-                            color: muted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
                   onTap: _openReferralDialog,
                 ),
               ],
@@ -240,15 +277,16 @@ class _SettingsTabState extends State<SettingsTab> {
                   secondary: const Icon(Icons.wifi_tethering, color: kGreen),
                   title: Text(S.shareConnection),
                   subtitle: Text(
-                    _store.shareOn ? S.shareOnLabel : 'OFF',
+                    _share.isRunning
+                        ? S.shareOnLabel
+                        : (S.isEn
+                            ? 'OFF — connect VPN to start'
+                            : 'OFF — connecte le VPN pour démarrer'),
                     style: TextStyle(fontSize: 12, color: muted),
                   ),
-                  value: _store.shareOn,
+                  value: _share.isRunning,
                   activeColor: kGreen,
-                  onChanged: (v) async {
-                    await _store.setShare(v);
-                    setState(() {});
-                  },
+                  onChanged: _toggleShare,
                 ),
                 const Divider(height: 1),
                 SwitchListTile(

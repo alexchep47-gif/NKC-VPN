@@ -1,8 +1,11 @@
 package com.nkcvpn.nkc_vpn
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -12,6 +15,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "nkc.vpn/permissions"
+        private const val SHARE_CHANNEL = "nkc.vpn/share"
         private const val STAGE_CHANNEL = "nkc.vpn/stages"
         private const val REQUEST_VPN_PERMISSION = 4101
     }
@@ -70,6 +74,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "openHotspotSettings" -> result.success(openHotspotSettings())
+                    else -> result.notImplemented()
+                }
+            }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, STAGE_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -84,6 +95,25 @@ class MainActivity : FlutterActivity() {
                     WireGuardTunnelManager.setStageListener(null)
                 }
             })
+    }
+
+    private fun openHotspotSettings(): Boolean {
+        val actions = listOf(
+            "android.settings.TETHER_SETTINGS",
+            Settings.ACTION_WIRELESS_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+        for (action in actions) {
+            try {
+                startActivity(Intent(action))
+                return true
+            } catch (_: ActivityNotFoundException) {
+                // Try the next system settings screen.
+            } catch (_: SecurityException) {
+                // Try a less specific system settings screen.
+            }
+        }
+        return false
     }
 
     private fun requestVpnPermission(result: MethodChannel.Result) {

@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
@@ -50,6 +52,39 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Smoke check NKC API over HTTPS
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'https://nkcvpn.duckdns.org:8443' }}
+        run: |
+          if [ -z "$NKC_API_BASE_URL" ]; then
+            echo "NKC_API_BASE_URL is missing"
+            exit 1
+          fi
+          API_URL="${NKC_API_BASE_URL%/}"
+          API_URL_LOWER=$(printf '%s' "$API_URL" | tr '[:upper:]' '[:lower:]')
+          case "$API_URL_LOWER" in
+            https://nkcvpn.duckdns.org|https://nkcvpn.duckdns.org:443)
+              API_URL="https://nkcvpn.duckdns.org:8443"
+              ;;
+          esac
+          HTTP_STATUS=$(curl --silent --show-error --fail --location --max-time 15 \
+            --output /dev/null --write-out '%{http_code}' "$API_URL/health")
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "NKC API health check failed (HTTP $HTTP_STATUS)"
+            exit 1
+          fi
+          echo "NKC API health check passed (HTTP $HTTP_STATUS)"
+
+      - name: Validate required API credential
+        env:
+          NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
+        run: |
+          if [ -z "$NKC_API_KEY" ]; then
+            echo "NKC_API_KEY is missing; refusing to build an APK that cannot authenticate."
+            exit 1
+          fi
+
       - name: Test backend Python
         run: |
           python -m pip install --upgrade pip
@@ -59,13 +94,13 @@ jobs:
 
       - name: Build release APK (universal, Android 9+)
         env:
-          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL }}
+          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'https://nkcvpn.duckdns.org:8443' }}
           NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
-          NKC_SERVER_HOST: ${{ secrets.NKC_SERVER_HOST }}
-          NKC_SERVER_PORT: ${{ secrets.NKC_SERVER_PORT }}
-          NKC_PROTOCOL: ${{ secrets.NKC_PROTOCOL }}
+          NKC_SERVER_HOST: ${{ secrets.NKC_SERVER_HOST || 'nkcvpn.duckdns.org' }}
+          NKC_SERVER_PORT: ${{ secrets.NKC_SERVER_PORT || '51820' }}
+          NKC_PROTOCOL: ${{ secrets.NKC_PROTOCOL || 'wireguard' }}
         run: >-
-          flutter build apk --release --build-name=2.6.1 --build-number=42
+          flutter build apk --release --build-name=2.6.2 --build-number=43
           --dart-define=NKC_API_BASE_URL="$NKC_API_BASE_URL"
           --dart-define=NKC_API_KEY="$NKC_API_KEY"
           --dart-define=NKC_SERVER_HOST="$NKC_SERVER_HOST"
@@ -79,10 +114,18 @@ jobs:
           file "$SRC"
           unzip -t "$SRC"
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
-          aapt dump badging "$SRC" 2>/dev/null | grep -E "versionCode|versionName" || true
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          test -d "$SDK_DIR/build-tools" || { echo "Android SDK build-tools directory not found"; exit 1; }
+          AAPT=$(find "$SDK_DIR/build-tools" -type f -name aapt -print | sort -V | tail -n 1)
+          test -n "$AAPT" || { echo "Android build-tools aapt not found"; exit 1; }
+          BADGING=$("$AAPT" dump badging "$SRC" 2>/dev/null)
+          echo "$BADGING" | grep -q "versionCode='43'.*versionName='2.6.2'" || {
+            echo "APK metadata does not match 2.6.2+43"
+            exit 1
+          }
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.6.1.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.6.1.apk)
+          cp "$SRC" dist/NKC-VPN-v2.6.2.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.6.2.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
@@ -90,37 +133,33 @@ jobs:
       - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.6.1
-          path: dist/NKC-VPN-v2.6.1.apk
+          name: NKC-VPN-v2.6.2
+          path: dist/NKC-VPN-v2.6.2.apk
           if-no-files-found: error
           retention-days: 14
 
       - name: Create GitHub Release with direct APK
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v2.6.2'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.6.1
+          tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          name: NKC VPN v2.6.1
+          name: NKC VPN v2.6.2
           body: |
-            NKC VPN 2.6.1 — Android 9+
+            NKC VPN 2.6.2 — Android 9+ (versionCode 43)
 
-            - Tunnel WireGuard Android natif avec provisioning du peer sur le VPS
-            - État Connecté synchronisé après handshake et écran d’accueil réactif aux stages natifs
-            - Mise à jour installable par-dessus v2.6.0 (versionCode 42)
-            - Service VPN foreground persistant : quitter l’application ou changer d’onglet ne coupe plus le service natif
-            - Parrainage : saisie du code du parrain et bouton « Obtenir » uniquement après 5 validations
-            - Notification immédiate et affichage du forfait après activation admin locale
-            - Client d’activation durci : HTTPS obligatoire, timeout et validation des réponses
+            - Corrige l’URL de l’API NKC vers HTTPS :8443 quand le port 443 est implicite ou configuré par défaut.
+            - Attend le handshake WireGuard jusqu’à 20 secondes et affiche une erreur exploitable en cas d’échec.
+            - Démarre de vrais relais proxy HTTP CONNECT et SOCKS5 TCP seulement lorsque le VPN est connecté.
+            - Ouvre les réglages du point d’accès Android avec un Intent système et propose des replis.
+            - Le partage requiert une configuration manuelle du proxy ; UDP et le transfert transparent du hotspot ne sont pas pris en charge.
 
-            - **PDF admin** : vrai PDF A4 avec en-tête, résumé (tokens / actifs / révoqués), **tableau formaté** des tokens (forfait, Go, BW, expiration, état), filigrane / footer
-            - **Image rapport** : mise en page améliorée avec barre d’en-tête
-            - Préparation logo officiel (Drive)
+            Mise à jour installable par-dessus la version précédente.
 
             **Installation**
-            1. Télécharge `NKC-VPN-v2.6.1.apk`
-            2. Installe par-dessus (versionCode 42)
-          files: dist/NKC-VPN-v2.6.1.apk
+            1. Télécharge `NKC-VPN-v2.6.2.apk`
+            2. Installe par-dessus (versionCode 43)
+          files: dist/NKC-VPN-v2.6.2.apk
           draft: false
           prerelease: false
           make_latest: true
