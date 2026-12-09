@@ -50,8 +50,7 @@ NKC VPN — Partage
 
 Android : Wi‑Fi > (i) > Proxy manuel
 iPhone : Réglages > Wi‑Fi > (i) > Configurer le proxy > Manuel
-''';
-        .trim();
+'''.trim();
   }
 
   Future<void> openHotspotSettings() async {
