@@ -65,7 +65,7 @@ jobs:
           NKC_SERVER_PORT: ${{ secrets.NKC_SERVER_PORT }}
           NKC_PROTOCOL: ${{ secrets.NKC_PROTOCOL }}
         run: >-
-          flutter build apk --release --build-name=2.6.0 --build-number=41
+          flutter build apk --release --build-name=2.6.1 --build-number=42
           --dart-define=NKC_API_BASE_URL="$NKC_API_BASE_URL"
           --dart-define=NKC_API_KEY="$NKC_API_KEY"
           --dart-define=NKC_SERVER_HOST="$NKC_SERVER_HOST"
@@ -81,8 +81,8 @@ jobs:
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
           aapt dump badging "$SRC" 2>/dev/null | grep -E "versionCode|versionName" || true
           mkdir -p dist
-          cp "$SRC" dist/NKC-VPN-v2.6.0.apk
-          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.6.0.apk)
+          cp "$SRC" dist/NKC-VPN-v2.6.1.apk
+          SIZE_BYTES=$(stat -c%s dist/NKC-VPN-v2.6.1.apk)
           SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
           echo "APK size: ~${SIZE_MB} Mo (${SIZE_BYTES} bytes)"
           test "$SIZE_BYTES" -le $((70 * 1024 * 1024)) || { echo "Over 70 Mo"; exit 1; }
@@ -90,8 +90,8 @@ jobs:
       - name: Upload Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v2.6.0
-          path: dist/NKC-VPN-v2.6.0.apk
+          name: NKC-VPN-v2.6.1
+          path: dist/NKC-VPN-v2.6.1.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -99,13 +99,15 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.6.0
-          name: NKC VPN v2.6.0
+          tag_name: v2.6.1
+          target_commitish: ${{ github.sha }}
+          name: NKC VPN v2.6.1
           body: |
-            NKC VPN 2.6.0 — Android 9+
+            NKC VPN 2.6.1 — Android 9+
 
-            - Tunnel WireGuard Android natif : création du peer, démarrage du tunnel et état Connecté synchronisé après handshake
-            - Indicateur d’accueil et courbe de débit synchronisés aux stages du tunnel natif
+            - Tunnel WireGuard Android natif avec provisioning du peer sur le VPS
+            - État Connecté synchronisé après handshake et écran d’accueil réactif aux stages natifs
+            - Mise à jour installable par-dessus v2.6.0 (versionCode 42)
             - Service VPN foreground persistant : quitter l’application ou changer d’onglet ne coupe plus le service natif
             - Parrainage : saisie du code du parrain et bouton « Obtenir » uniquement après 5 validations
             - Notification immédiate et affichage du forfait après activation admin locale
@@ -116,9 +118,9 @@ jobs:
             - Préparation logo officiel (Drive)
 
             **Installation**
-            1. Télécharge `NKC-VPN-v2.6.0.apk`
-            2. Installe par-dessus (versionCode 41)
-          files: dist/NKC-VPN-v2.6.0.apk
+            1. Télécharge `NKC-VPN-v2.6.1.apk`
+            2. Installe par-dessus (versionCode 42)
+          files: dist/NKC-VPN-v2.6.1.apk
           draft: false
           prerelease: false
           make_latest: true
