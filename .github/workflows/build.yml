@@ -114,7 +114,11 @@ jobs:
           file "$SRC"
           unzip -t "$SRC"
           unzip -l "$SRC" | grep -q AndroidManifest.xml || { echo "No AndroidManifest"; exit 1; }
-          BADGING=$(aapt dump badging "$SRC" 2>/dev/null)
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          test -d "$SDK_DIR/build-tools" || { echo "Android SDK build-tools directory not found"; exit 1; }
+          AAPT=$(find "$SDK_DIR/build-tools" -type f -name aapt -print | sort -V | tail -n 1)
+          test -n "$AAPT" || { echo "Android build-tools aapt not found"; exit 1; }
+          BADGING=$("$AAPT" dump badging "$SRC" 2>/dev/null)
           echo "$BADGING" | grep -q "versionCode='43'.*versionName='2.6.2'" || {
             echo "APK metadata does not match 2.6.2+43"
             exit 1
