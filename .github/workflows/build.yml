@@ -53,6 +53,7 @@ jobs:
           if [[ ! -f android/gradlew || ! -f android/gradle/wrapper/gradle-wrapper.jar ]]; then
             temporary="$RUNNER_TEMP/nkc-gradle-wrapper"
             mkdir -p "$temporary"
+            printf "rootProject.name = 'nkc-wrapper'\n" > "$temporary/settings.gradle"
             gradle -p "$temporary" wrapper --gradle-version 9.5.0 --distribution-type all
             cp "$temporary/gradlew" android/gradlew
             cp "$temporary/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/gradle-wrapper.jar
