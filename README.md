@@ -35,6 +35,7 @@ flutter build apk --release
 ```
 
 Secrets et placeholders : voir `.env.example`. Ne jamais committer `.env`.
+La CI et l’application utilisent `NKC_API_BASE_URL` (pas `API_BASE_URL`). L’API est actuellement configurée sur `http://77.216.224.147:8000`; Android n’autorise le HTTP en clair que vers cette IP. HTTP ne chiffre ni le mot de passe administrateur ni les jetons : utiliser une terminaison HTTPS avant tout usage sur un réseau non fiable.
 
 ## GitHub Pages
 
