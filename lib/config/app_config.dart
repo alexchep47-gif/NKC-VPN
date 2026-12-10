@@ -58,7 +58,7 @@ class AppConfig {
   bool get isComplete => missingKeys.isEmpty;
 
   /// Port HTTPS public réservé à l’API NKC sur le serveur de production.
-  /// Le port 443 sert au service WireGuard/Xray et ne parle pas HTTPS API.
+  /// Le port 443 reste réservé au service VLESS/Reality via Xray.
   static String normalizeApiBaseUrl(String value) {
     final trimmed = value.trim();
     final uri = Uri.tryParse(trimmed);
