@@ -73,8 +73,6 @@ class Settings:
             raise ConfigurationError("Port, JWT ou fréquence invalide") from exc
         if not 1 <= server_port <= 65535:
             raise ConfigurationError("NKC_SERVER_PORT hors limites")
-        if not 1 <= jwt_hours <= 168:
-            raise ConfigurationError("NKC_JWT_HOURS hors limites")
         if not 10 <= sync_seconds <= 3600:
             raise ConfigurationError("NKC_QUOTA_SYNC_SECONDS doit être entre 10 et 3600")
         return cls(
