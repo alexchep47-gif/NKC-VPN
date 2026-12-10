@@ -64,13 +64,18 @@ jobs:
           NKC_SERVER_HOST: ${{ secrets.NKC_SERVER_HOST }}
           NKC_SERVER_PORT: ${{ secrets.NKC_SERVER_PORT }}
           NKC_PROTOCOL: ${{ secrets.NKC_PROTOCOL }}
-        run: >-
-          flutter build apk --release --build-name=2.6.0 --build-number=40
-          --dart-define=NKC_API_BASE_URL="$NKC_API_BASE_URL"
-          --dart-define=NKC_API_KEY="$NKC_API_KEY"
-          --dart-define=NKC_SERVER_HOST="$NKC_SERVER_HOST"
-          --dart-define=NKC_SERVER_PORT="$NKC_SERVER_PORT"
-          --dart-define=NKC_PROTOCOL="$NKC_PROTOCOL"
+        run: |
+          test -n "$NKC_API_BASE_URL" || { echo "NKC_API_BASE_URL manquant"; exit 1; }
+          test -n "$NKC_API_KEY" || { echo "NKC_API_KEY manquant"; exit 1; }
+          test -n "$NKC_SERVER_HOST" || { echo "NKC_SERVER_HOST manquant"; exit 1; }
+          test -n "$NKC_SERVER_PORT" || { echo "NKC_SERVER_PORT manquant"; exit 1; }
+          test -n "$NKC_PROTOCOL" || { echo "NKC_PROTOCOL manquant"; exit 1; }
+          flutter build apk --release --build-name=2.6.0 --build-number=40 \
+            --dart-define=NKC_API_BASE_URL="$NKC_API_BASE_URL" \
+            --dart-define=NKC_API_KEY="$NKC_API_KEY" \
+            --dart-define=NKC_SERVER_HOST="$NKC_SERVER_HOST" \
+            --dart-define=NKC_SERVER_PORT="$NKC_SERVER_PORT" \
+            --dart-define=NKC_PROTOCOL="$NKC_PROTOCOL"
 
       - name: Verify and prepare APK
         run: |
