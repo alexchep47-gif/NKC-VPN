@@ -16,7 +16,7 @@ INTERNAL_HOST="127.0.0.1"
 INTERNAL_PORT="8000"
 REPO_URL="${REPO_URL:-https://github.com/alexchep47-gif/NKC-VPN.git}"
 # Commit validé indiqué dans le contexte de déploiement ; surchargeable explicitement.
-REPO_REF="${REPO_REF:-ea321327cc09a70bc17b47289ccd89b3e36f9170}"
+REPO_REF="${REPO_REF:-e376bf37363f55416aaff92cb2eabbb2b597797a}"
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Lance ce script avec sudo ou en root." >&2
