@@ -4,12 +4,54 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
 from typing import Any
 
 _LOG = logging.getLogger(__name__)
+
+_NKC_TOKEN = re.compile(r"\bNKC(?:-[A-Z0-9]{4}){6}\b", re.IGNORECASE)
+_UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b", re.IGNORECASE)
+_EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+_LONG_OPAQUE = re.compile(r"\b[A-Za-z0-9_+/-]{48,}={0,2}\b")
+_TEMP_CONFIG = re.compile(r"/tmp/xray-api-[^\s:'\"]+")
+
+
+def _safe_diagnostic(stderr: Any, sensitive_values: tuple[str, ...] = ()) -> str:
+    """Keep useful CLI diagnostics while removing config data and credentials."""
+    if not isinstance(stderr, str) or not stderr.strip():
+        return ""
+    text = " ".join(stderr.split())
+    for value in sorted(set(sensitive_values), key=len, reverse=True):
+        if value and len(value) >= 3:
+            text = text.replace(value, "<redacted>")
+    text = _TEMP_CONFIG.sub("<temporary-config>", text)
+    text = _NKC_TOKEN.sub("<redacted-token>", text)
+    text = _UUID.sub("<redacted-uuid>", text)
+    text = _EMAIL.sub("<redacted-email>", text)
+    text = _JWT.sub("<redacted-token>", text)
+    text = _LONG_OPAQUE.sub("<redacted-value>", text)
+    return text[:300]
+
+
+def _config_sensitive_values(value: Any, key: str = "") -> tuple[str, ...]:
+    sensitive_keys = {
+        "id", "email", "tag", "name", "uuid", "ruletag", "outboundtag",
+        "token", "secret", "password",
+    }
+    values: set[str] = set()
+    if isinstance(value, Mapping):
+        for child_key, child in value.items():
+            values.update(_config_sensitive_values(child, str(child_key).lower()))
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            values.update(_config_sensitive_values(child, key))
+    elif key in sensitive_keys and isinstance(value, str):
+        values.add(value)
+    return tuple(values)
 
 
 class XrayCommandError(RuntimeError):
@@ -67,12 +109,11 @@ class XrayController:
     def remove_user(self, email: str) -> None:
         """Remove a VLESS client by its Xray email identity."""
         self._validate_text(email, "email")
-        config = {"inbounds": [{
-            "tag": self.inbound_tag,
-            "protocol": "vless",
-            "settings": {"clients": [{"email": email}]},
-        }]}
-        self._run_config_command("rmu", config)
+        argv = [
+            self.executable, "api", "rmu", "--server", self.api_address,
+            "--tag", self.inbound_tag, email,
+        ]
+        self._invoke("rmu", argv, sensitive_values=(self.inbound_tag, email))
 
     def add_outbound(self, tag: str, mark: int) -> None:
         """Add a freedom outbound with the caller-assigned unique socket mark."""
@@ -88,7 +129,8 @@ class XrayController:
 
     def remove_outbound(self, tag: str) -> None:
         self._validate_text(tag, "tag")
-        self._run_config_command("rmo", {"outbounds": [{"tag": tag}]})
+        argv = [self.executable, "api", "rmo", "--server", self.api_address, tag]
+        self._invoke("rmo", argv, sensitive_values=(tag,))
 
     def add_routing_rule(self, rule_tag: str, email: str, outbound_tag: str) -> None:
         """Append a tagged rule routing one user to its outbound."""
@@ -105,9 +147,8 @@ class XrayController:
 
     def remove_routing_rule(self, rule_tag: str) -> None:
         self._validate_text(rule_tag, "rule_tag")
-        self._run_config_command(
-            "rmrules", {"routing": {"rules": [{"ruleTag": rule_tag}]}}
-        )
+        argv = [self.executable, "api", "rmrules", "--server", self.api_address, rule_tag]
+        self._invoke("rmrules", argv, sensitive_values=(rule_tag,))
 
     def query_stats(self, pattern: str) -> dict[str, int]:
         """Return Xray counters from JSON output; traffic values are byte counts."""
@@ -117,12 +158,15 @@ class XrayController:
             "--server", self.api_address,
             "--pattern", pattern,
         ]
-        return self._parse_stats(self._stdout(self._invoke("statsquery", argv)))
+        return self._parse_stats(
+            self._stdout(self._invoke("statsquery", argv, sensitive_values=(pattern,)))
+        )
 
     def _run_config_command(
         self, command: str, config: Mapping[str, Any], *, append: bool = False
     ) -> None:
         path: str | None = None
+        sensitive_values = _config_sensitive_values(config)
         try:
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", suffix=".json", prefix="xray-api-", delete=False
@@ -133,8 +177,8 @@ class XrayController:
             argv = [self.executable, "api", command]
             if append:
                 argv.append("--append")
-            argv.extend(("--server", self.api_address, "--config", path))
-            self._invoke(command, argv)
+            argv.extend(("--server", self.api_address, path))
+            self._invoke(command, argv, sensitive_values=sensitive_values)
         except XrayCommandError:
             raise
         except Exception:
@@ -149,7 +193,13 @@ class XrayController:
                 except OSError:
                     _LOG.error("Xray %s failed to remove temporary config", command)
 
-    def _invoke(self, operation: str, argv: list[str]) -> Any:
+    def _invoke(
+        self,
+        operation: str,
+        argv: list[str],
+        *,
+        sensitive_values: tuple[str, ...] = (),
+    ) -> Any:
         try:
             result = self.runner(
                 argv,
@@ -164,8 +214,12 @@ class XrayController:
             raise XrayCommandError(operation, "runner error") from None
         returncode = getattr(result, "returncode", None)
         if returncode != 0:
-            _LOG.error("Xray %s failed (exit status %s)", operation, returncode)
-            raise XrayCommandError(operation, f"exit status {returncode}")
+            diagnostic = _safe_diagnostic(getattr(result, "stderr", ""), sensitive_values)
+            reason = f"exit status {returncode}"
+            if diagnostic:
+                reason += f"; {diagnostic}"
+            _LOG.error("Xray %s failed (%s)", operation, reason)
+            raise XrayCommandError(operation, reason)
         return result
 
     @staticmethod

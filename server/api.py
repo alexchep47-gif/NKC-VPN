@@ -806,25 +806,25 @@ def create_app(
             row_id = int(locked["id"])
 
         rule_tag, outbound_tag = _rule_tags(email)
+        rollback: list[Callable[[], Any]] = []
         try:
             if active:
                 traffic_shaper.apply(mark, bandwidth)
             else:
                 # Configure the marked egress route and shaping before admitting the user.
+                rollback.append(lambda: xray_controller.remove_outbound(outbound_tag))
                 xray_controller.add_outbound(outbound_tag, mark)
+                rollback.append(lambda: xray_controller.remove_routing_rule(rule_tag))
                 xray_controller.add_routing_rule(rule_tag, email, outbound_tag)
+                rollback.append(lambda: traffic_shaper.remove(mark))
                 traffic_shaper.apply(mark, bandwidth)
+                rollback.append(lambda: xray_controller.remove_user(email))
                 xray_controller.add_user(xray_uuid, email)
                 with connect_database(current.database_path) as connection:
                     connection.execute("UPDATE tokens SET xray_active=1 WHERE id=?", (row_id,))
         except Exception as exc:
             if not active:
-                for cleanup in (
-                    lambda: xray_controller.remove_user(email),
-                    lambda: xray_controller.remove_routing_rule(rule_tag),
-                    lambda: xray_controller.remove_outbound(outbound_tag),
-                    lambda: traffic_shaper.remove(mark),
-                ):
+                for cleanup in reversed(rollback):
                     try:
                         cleanup()
                     except Exception:

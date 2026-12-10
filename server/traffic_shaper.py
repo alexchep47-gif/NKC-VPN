@@ -15,6 +15,28 @@ from typing import Any
 _LOG = logging.getLogger(__name__)
 _INTERFACE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 _ALLOWED_RATES = {1, 2, 5, 10, 20, 50, 100}
+_NKC_TOKEN = re.compile(r"\bNKC(?:-[A-Z0-9]{4}){6}\b", re.IGNORECASE)
+_UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b", re.IGNORECASE)
+_EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+_LONG_OPAQUE = re.compile(r"\b[A-Za-z0-9_+/-]{48,}={0,2}\b")
+
+
+def _safe_diagnostic(stderr: Any) -> str:
+    if not isinstance(stderr, str) or not stderr.strip():
+        return ""
+    text = " ".join(stderr.split())
+    text = _NKC_TOKEN.sub("<redacted-token>", text)
+    text = _UUID.sub("<redacted-uuid>", text)
+    text = _EMAIL.sub("<redacted-email>", text)
+    text = _JWT.sub("<redacted-token>", text)
+    text = _LONG_OPAQUE.sub("<redacted-value>", text)
+    return text[:300]
+
+
+def _is_missing_resource(stderr: Any) -> bool:
+    """Recognize Linux tc's ENOENT response for an idempotent delete only."""
+    return isinstance(stderr, str) and "no such file or directory" in stderr.lower()
 
 
 class TrafficShaperError(RuntimeError):
@@ -64,25 +86,22 @@ class LinuxTrafficShaper:
         """Create/replace filters and classes for one marked subscriber."""
         mark = self._validate_mark(mark)
         rate = self._validate_rate(rate_mbps)
-        try:
-            for device, root in ((self.uplink_interface, "1"), (self.ifb_interface, "2")):
+        for device, root in ((self.uplink_interface, "1"), (self.ifb_interface, "2")):
+            self._run("apply", [
+                "tc", "class", "replace", "dev", device,
+                "parent", f"{root}:1", "classid", f"{root}:{mark}",
+                "htb", "rate", f"{rate}mbit", "ceil", f"{rate}mbit",
+            ])
+            for protocol in ("ip", "ipv6"):
                 self._run("apply", [
-                    "tc", "class", "replace", "dev", device,
-                    "parent", f"{root}:1", "classid", f"{root}:{mark}",
-                    "htb", "rate", f"{rate}mbit", "ceil", f"{rate}mbit",
+                    "tc", "filter", "replace", "dev", device,
+                    "parent", f"{root}:", "protocol", protocol,
+                    "prio", "10", "handle", str(mark), "fw",
+                    "flowid", f"{root}:{mark}",
                 ])
-                for protocol in ("ip", "ipv6"):
-                    self._run("apply", [
-                        "tc", "filter", "replace", "dev", device,
-                        "parent", f"{root}:", "protocol", protocol,
-                        "prio", "10", "handle", str(mark), "fw",
-                        "flowid", f"{root}:{mark}",
-                    ])
-        except TrafficShaperError:
-            raise
 
     def remove(self, mark: int) -> None:
-        """Remove user-specific filters/classes after Xray deprovisioning."""
+        """Remove user-specific filters/classes; missing resources are already removed."""
         mark = self._validate_mark(mark)
         for device, root in ((self.uplink_interface, "1"), (self.ifb_interface, "2")):
             for protocol in ("ip", "ipv6"):
@@ -90,13 +109,13 @@ class LinuxTrafficShaper:
                     "tc", "filter", "del", "dev", device,
                     "parent", f"{root}:", "protocol", protocol,
                     "prio", "10", "handle", str(mark), "fw",
-                ])
+                ], ignore_missing=True)
             self._run("remove", [
                 "tc", "class", "del", "dev", device,
                 "classid", f"{root}:{mark}",
-            ])
+            ], ignore_missing=True)
 
-    def _run(self, operation: str, argv: list[str]) -> None:
+    def _run(self, operation: str, argv: list[str], *, ignore_missing: bool = False) -> None:
         try:
             result = self.runner(
                 argv,
@@ -111,8 +130,16 @@ class LinuxTrafficShaper:
             raise TrafficShaperError(operation, "runner error") from None
         returncode = getattr(result, "returncode", None)
         if returncode != 0:
-            _LOG.error("tc %s failed (exit status %s)", operation, returncode)
-            raise TrafficShaperError(operation, f"exit status {returncode}")
+            stderr = getattr(result, "stderr", "")
+            if ignore_missing and _is_missing_resource(stderr):
+                _LOG.info("tc %s: resource already absent", operation)
+                return
+            diagnostic = _safe_diagnostic(stderr)
+            reason = f"exit status {returncode}"
+            if diagnostic:
+                reason += f"; {diagnostic}"
+            _LOG.error("tc %s failed (%s)", operation, reason)
+            raise TrafficShaperError(operation, reason)
 
 
 __all__ = ["LinuxTrafficShaper", "TrafficShaperError"]

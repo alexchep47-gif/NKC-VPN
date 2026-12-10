@@ -24,26 +24,40 @@ class FakeXray:
         self.outbounds = set()
         self.rules = set()
         self.counters = {}
+        self.calls = []
+        self.fail_on = None
+
+    def _record(self, name):
+        self.calls.append(name)
+        if self.fail_on == name:
+            raise RuntimeError("simulated Xray command failure")
 
     def add_user(self, uuid, email):
+        self._record("add_user")
         self.users[email] = uuid
 
     def remove_user(self, email):
+        self._record("remove_user")
         self.users.pop(email, None)
 
     def add_outbound(self, tag, mark):
+        self._record("add_outbound")
         self.outbounds.add(tag)
 
     def remove_outbound(self, tag):
+        self._record("remove_outbound")
         self.outbounds.discard(tag)
 
     def add_routing_rule(self, rule_tag, email, outbound_tag):
+        self._record("add_routing_rule")
         self.rules.add(rule_tag)
 
     def remove_routing_rule(self, rule_tag):
+        self._record("remove_routing_rule")
         self.rules.discard(rule_tag)
 
     def query_stats(self, pattern):
+        self._record("query_stats")
         return dict(self.counters)
 
 
@@ -51,11 +65,14 @@ class FakeShaper:
     def __init__(self):
         self.rates = {}
         self.removed = []
+        self.calls = []
 
     def apply(self, mark, rate):
+        self.calls.append("apply")
         self.rates[mark] = rate
 
     def remove(self, mark):
+        self.calls.append("remove")
         self.rates.pop(mark, None)
         self.removed.append(mark)
 
@@ -183,6 +200,26 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(saved["xray_active"], 0)
         self.assertNotIn(email, self.xray.users)
         self.assertIn(mark, self.shaper.removed)
+
+    def test_profile_provisions_in_dependency_order_and_rolls_back_in_reverse(self):
+        headers = self.create_client_session()
+        self.activate(quota_gb=2, rate=10)
+        self.xray.fail_on = "add_user"
+
+        response = self.client.post("/v1/profile", headers=headers)
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"], "Provisionnement Xray indisponible")
+        self.assertEqual(self.xray.calls, [
+            "add_outbound", "add_routing_rule", "add_user",
+            "remove_user", "remove_routing_rule", "remove_outbound",
+        ])
+        self.assertEqual(self.shaper.calls, ["apply", "remove"])
+        self.assertFalse(self.xray.outbounds)
+        self.assertFalse(self.xray.rules)
+        with connect_database(self.settings.database_path) as connection:
+            row = connection.execute("SELECT xray_active FROM tokens").fetchone()
+        self.assertEqual(row["xray_active"], 0)
 
     def test_revoke_unrevoke_and_admin_device_reset(self):
         old_headers = self.create_client_session()

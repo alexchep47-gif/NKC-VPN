@@ -17,8 +17,8 @@ class FakeRunner:
 
     def __call__(self, argv, **kwargs):
         self.calls.append((list(argv), kwargs))
-        if "--config" in argv:
-            path = argv[argv.index("--config") + 1]
+        if argv and argv[-1].endswith(".json") and os.path.isfile(argv[-1]):
+            path = argv[-1]
             with open(path, encoding="utf-8") as config_file:
                 self.configs.append((path, json.load(config_file)))
         return SimpleNamespace(returncode=self.returncode, stdout=self.stdout, stderr=self.stderr)
@@ -36,54 +36,71 @@ class XrayControllerTests(unittest.TestCase):
         self.assertEqual(argv[:3], ["/opt/xray", "api", command])
         self.assertIn("--server", argv)
         self.assertIn("127.0.0.1:10085", argv)
+        self.assertNotIn("--config", argv)
         self.assertEqual("--append" in argv, append)
+        self.assertTrue(argv[-1].endswith(".json"))
         self.assertFalse(kwargs["shell"])
         self.assertFalse(kwargs["check"])
         self.assertTrue(kwargs["capture_output"])
         self.assertFalse(os.path.exists(self.runner.configs[-1][0]))
 
-    def test_add_and_remove_vless_user_use_inbounds_config(self):
-        secret = "12345678-secret-uuid"
-        self.controller.add_user(secret, "acct-7@example.invalid")
+    def test_add_and_remove_vless_user_use_official_cli_syntax(self):
+        secret_uuid = "12345678-secret-uuid"
+        email = "acct-7@example.invalid"
+        self.controller.add_user(secret_uuid, email)
         self.assert_config_call("adu")
         added = self.runner.configs[-1][1]
         inbound = added["inbounds"][0]
         self.assertEqual(inbound["tag"], "vless-in")
         self.assertEqual(inbound["protocol"], "vless")
         self.assertEqual(inbound["settings"]["clients"], [
-            {"id": secret, "email": "acct-7@example.invalid"}
-        ])
-        self.controller.remove_user("acct-7@example.invalid")
-        self.assert_config_call("rmu")
-        self.assertEqual(self.runner.configs[-1][1]["inbounds"][0]["settings"]["clients"], [
-            {"email": "acct-7@example.invalid"}
+            {"id": secret_uuid, "email": email}
         ])
 
-    def test_outbound_and_tagged_routing_rule_payloads(self):
-        self.controller.add_outbound("nkc:acct-7", 4242)
+        self.controller.remove_user(email)
+        argv, kwargs = self.runner.calls[-1]
+        self.assertEqual(argv, [
+            "/opt/xray", "api", "rmu", "--server", "127.0.0.1:10085",
+            "--tag", "vless-in", email,
+        ])
+        self.assertNotIn("--config", argv)
+        self.assertFalse(kwargs["shell"])
+        self.assertFalse(self.runner.configs[-1][0] == argv[-1])
+
+    def test_outbound_and_routing_commands_use_json_for_adds_and_tags_for_removes(self):
+        self.controller.add_outbound("nkc-out-acct", 4242)
         self.assert_config_call("ado")
         outbound = self.runner.configs[-1][1]["outbounds"][0]
-        self.assertEqual(outbound["tag"], "nkc:acct-7")
+        self.assertEqual(outbound["tag"], "nkc-out-acct")
         self.assertEqual(outbound["protocol"], "freedom")
         self.assertEqual(outbound["streamSettings"]["sockopt"]["mark"], 4242)
 
-        self.controller.add_routing_rule("nkc:acct-7", "acct-7@example.invalid", "nkc:acct-7")
+        self.controller.add_routing_rule(
+            "nkc-rule-acct", "acct-7@example.invalid", "nkc-out-acct"
+        )
         self.assert_config_call("adrules", append=True)
         rule = self.runner.configs[-1][1]["routing"]["rules"][0]
-        self.assertEqual(rule["ruleTag"], "nkc:acct-7")
+        self.assertEqual(rule["ruleTag"], "nkc-rule-acct")
         self.assertEqual(rule["user"], ["acct-7@example.invalid"])
-        self.assertEqual(rule["outboundTag"], "nkc:acct-7")
+        self.assertEqual(rule["outboundTag"], "nkc-out-acct")
 
-        self.controller.remove_routing_rule("nkc:acct-7")
-        self.assert_config_call("rmrules")
-        self.assertEqual(self.runner.configs[-1][1]["routing"]["rules"], [
-            {"ruleTag": "nkc:acct-7"}
+        self.controller.remove_routing_rule("nkc-rule-acct")
+        argv, _ = self.runner.calls[-1]
+        self.assertEqual(argv, [
+            "/opt/xray", "api", "rmrules", "--server", "127.0.0.1:10085",
+            "nkc-rule-acct",
         ])
-        self.controller.remove_outbound("nkc:acct-7")
-        self.assert_config_call("rmo")
-        self.assertEqual(self.runner.configs[-1][1], {"outbounds": [{"tag": "nkc:acct-7"}]})
+        self.assertNotIn("--config", argv)
 
-    def test_statsquery_parses_uplink_and_downlink_byte_counters(self):
+        self.controller.remove_outbound("nkc-out-acct")
+        argv, _ = self.runner.calls[-1]
+        self.assertEqual(argv, [
+            "/opt/xray", "api", "rmo", "--server", "127.0.0.1:10085",
+            "nkc-out-acct",
+        ])
+        self.assertNotIn("--config", argv)
+
+    def test_statsquery_uses_official_flags_and_parses_byte_counters(self):
         self.runner.stdout = json.dumps({"stat": [
             {"name": "user>>>acct@example.invalid>>>traffic>>>uplink", "value": 1024},
             {"name": "user>>>acct@example.invalid>>>traffic>>>downlink", "value": "2048"},
@@ -94,22 +111,28 @@ class XrayControllerTests(unittest.TestCase):
             "user>>>acct@example.invalid>>>traffic>>>downlink": 2048,
         })
         argv, kwargs = self.runner.calls[-1]
-        self.assertEqual(argv[2], "statsquery")
-        self.assertEqual(argv[argv.index("--pattern") + 1], pattern)
+        self.assertEqual(argv, [
+            "/opt/xray", "api", "statsquery", "--server", "127.0.0.1:10085",
+            "--pattern", pattern,
+        ])
         self.assertFalse(kwargs["shell"])
 
-    def test_nonzero_exit_is_fail_closed_and_never_reveals_secret(self):
-        secret = "sensitive-uuid-99331"
-        self.runner.returncode = 7
-        self.runner.stderr = f"failure leaked {secret}"
+    def test_failure_keeps_useful_diagnostic_but_redacts_secrets(self):
+        secret_uuid = "sensitive-uuid-99331"
+        email = "hidden@example.invalid"
+        token = "NKC-ABCD-EFGH-IJKL-MNOP-QRST-UVWX"
+        self.runner.returncode = 2
+        self.runner.stderr = (
+            f"flag provided but not defined: --config {secret_uuid} {email} {token}"
+        )
         with self.assertLogs("xray_control", level="ERROR") as captured:
             with self.assertRaises(XrayCommandError) as caught:
-                self.controller.add_user(secret, "hidden@example.invalid")
+                self.controller.add_user(secret_uuid, email)
         combined = str(caught.exception) + "\n" + "\n".join(captured.output)
-        self.assertNotIn(secret, combined)
-        self.assertNotIn("hidden@example.invalid", combined)
-        self.assertNotIn(self.runner.stderr, combined)
-        self.assertIn("exit status 7", str(caught.exception))
+        self.assertIn("exit status 2", combined)
+        self.assertIn("flag provided but not defined: --config", combined)
+        for secret in (secret_uuid, email, token):
+            self.assertNotIn(secret, combined)
         self.assertFalse(os.path.exists(self.runner.configs[-1][0]))
 
     def test_invalid_stats_json_is_sanitized(self):

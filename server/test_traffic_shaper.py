@@ -30,7 +30,10 @@ class LinuxTrafficShaperTests(unittest.TestCase):
         self.assertIn("1:42", argv[0])
         self.assertIn("10mbit", argv[0])
         self.assertIn("ifb-nkc", argv[3])
-        self.assertEqual([a[a.index("protocol") + 1] for a in argv if "filter" in a], ["ip", "ipv6", "ip", "ipv6"])
+        self.assertEqual(
+            [a[a.index("protocol") + 1] for a in argv if "filter" in a],
+            ["ip", "ipv6", "ip", "ipv6"],
+        )
         for _, kwargs in self.runner.calls:
             self.assertFalse(kwargs["shell"])
             self.assertFalse(kwargs["check"])
@@ -42,6 +45,25 @@ class LinuxTrafficShaperTests(unittest.TestCase):
         self.assertTrue(all(call[0][1] in {"filter", "class"} for call in self.runner.calls))
         self.assertTrue(all(any("42" in value for value in call[0]) for call in self.runner.calls))
 
+    def test_remove_treats_missing_resources_as_success(self):
+        self.runner.returncode = 2
+        self.runner.stderr = "RTNETLINK answers: No such file or directory"
+        with self.assertLogs("server.traffic_shaper", level="INFO") as captured:
+            self.shaper.remove(42)
+        self.assertEqual(len(self.runner.calls), 6)
+        self.assertTrue(all("resource already absent" in line for line in captured.output))
+
+    def test_remove_does_not_hide_non_missing_errors(self):
+        self.runner.returncode = 2
+        self.runner.stderr = "RTNETLINK answers: Invalid argument"
+        with self.assertLogs("server.traffic_shaper", level="ERROR") as captured:
+            with self.assertRaises(TrafficShaperError) as caught:
+                self.shaper.remove(42)
+        combined = str(caught.exception) + "\n" + "\n".join(captured.output)
+        self.assertIn("exit status 2", combined)
+        self.assertIn("Invalid argument", combined)
+        self.assertEqual(len(self.runner.calls), 1)
+
     def test_rejects_invalid_rates_marks_and_interface_names(self):
         with self.assertRaises(ValueError):
             self.shaper.apply(42, 3)
@@ -51,16 +73,19 @@ class LinuxTrafficShaperTests(unittest.TestCase):
             LinuxTrafficShaper("ens3;touch /tmp/pwned", "ifb-nkc", runner=self.runner)
         self.assertEqual(self.runner.calls, [])
 
-    def test_command_failure_is_fail_closed_and_sanitized(self):
-        secret_output = "tc leaked a private rule payload"
+    def test_command_failure_keeps_diagnostic_but_redacts_sensitive_values(self):
+        token = "NKC-ABCD-EFGH-IJKL-MNOP-QRST-UVWX"
+        secret_uuid = "12345678-1234-4234-8234-123456789012"
+        email = "hidden@example.invalid"
         self.runner.returncode = 2
-        self.runner.stderr = secret_output
+        self.runner.stderr = f"tc error for {token} {secret_uuid} {email}: Invalid argument"
         with self.assertLogs("server.traffic_shaper", level="ERROR") as captured:
             with self.assertRaises(TrafficShaperError) as caught:
                 self.shaper.apply(42, 10)
         message = str(caught.exception) + "\n" + "\n".join(captured.output)
-        self.assertNotIn(secret_output, message)
-        self.assertIn("exit status 2", message)
+        self.assertIn("Invalid argument", message)
+        for secret in (token, secret_uuid, email):
+            self.assertNotIn(secret, message)
 
 
 if __name__ == "__main__":
