@@ -79,6 +79,7 @@ jobs:
           echo "NKC API health check passed (HTTP $HTTP_STATUS)"
 
       - name: Validate required API credential
+        if: github.event_name != 'pull_request'
         env:
           NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
         run: |
