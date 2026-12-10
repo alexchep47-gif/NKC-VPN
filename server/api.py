@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import base64
+import ipaddress
 import json
 import os
 import re
@@ -21,8 +22,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Final
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel, Field
+
+from .wireguard import (
+    PeerConfig,
+    WireGuardError,
+    allocate_client_ip,
+    apply_peer,
+    normalize_public_key,
+    peer_state,
+    remove_peer,
+)
 
 TOKEN_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^NKC(?:-[A-Z0-9]{4}){6}$"
@@ -45,6 +56,10 @@ class Settings:
     admin_password_hash: str = ""
     jwt_secret: str = ""
     jwt_hours: int = 12
+    wireguard_interface: str = ""
+    wireguard_network: str = ""
+    wireguard_server_address: str = ""
+    wireguard_server_public_key: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -85,6 +100,10 @@ class Settings:
             admin_password_hash=os.getenv("NKC_ADMIN_PASSWORD_HASH", "").strip(),
             jwt_secret=os.getenv("NKC_JWT_SECRET", "").strip(),
             jwt_hours=jwt_hours,
+            wireguard_interface=os.getenv("NKC_WIREGUARD_INTERFACE", "").strip(),
+            wireguard_network=os.getenv("NKC_WIREGUARD_NETWORK", "").strip(),
+            wireguard_server_address=os.getenv("NKC_WIREGUARD_SERVER_ADDRESS", "").strip(),
+            wireguard_server_public_key=os.getenv("NKC_WIREGUARD_SERVER_PUBLIC_KEY", "").strip(),
         )
 
     def validate_for_wireguard(self) -> None:
@@ -95,6 +114,12 @@ class Settings:
             missing.append("NKC_SERVER_PORT")
         if self.protocol != "wireguard":
             raise ConfigurationError("NKC_PROTOCOL doit être wireguard")
+        if not self.wireguard_interface:
+            missing.append("NKC_WIREGUARD_INTERFACE")
+        if not self.wireguard_network:
+            missing.append("NKC_WIREGUARD_NETWORK")
+        if not self.wireguard_server_public_key:
+            missing.append("NKC_WIREGUARD_SERVER_PUBLIC_KEY")
         if missing:
             raise ConfigurationError("Configuration manquante: " + ", ".join(missing))
 
@@ -233,6 +258,14 @@ def initialize_database(path: Path) -> None:
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_admin_events_created ON admin_events(created_at);
+
+            CREATE TABLE IF NOT EXISTS wireguard_peers (
+                token_digest TEXT PRIMARY KEY,
+                public_key TEXT NOT NULL UNIQUE,
+                client_address TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(token_digest) REFERENCES tokens(token_digest) ON DELETE CASCADE
+            );
             """
         )
 
@@ -255,6 +288,11 @@ class AdminActivateRequest(BaseModel):
 
 class AdminRevokeRequest(BaseModel):
     token: str = Field(min_length=1, max_length=128)
+
+
+class WireGuardPeerRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
+    publicKey: str = Field(min_length=1, max_length=128)
 
 
 def _check_api_key(settings: Settings, authorization: str | None) -> None:
@@ -282,12 +320,68 @@ def _wireguard_public_config(settings: Settings) -> dict[str, object] | None:
         "protocol": "wireguard",
         "serverHost": settings.server_host,
         "serverPort": settings.server_port,
-        "serverPublicKey": os.getenv("NKC_WIREGUARD_SERVER_PUBLIC_KEY", "").strip(),
+        "serverPublicKey": settings.wireguard_server_public_key,
         "dns": ["1.1.1.1", "8.8.8.8"],
         "mtu": 1280,
         "allowedIps": ["0.0.0.0/0"],
         "persistentKeepalive": 25,
     }
+
+
+def _peer_response(settings: Settings, client_address: str) -> dict[str, object]:
+    config = _wireguard_public_config(settings)
+    if config is None:
+        raise HTTPException(status_code=503, detail="WireGuard non configuré")
+    return {"ok": True, "wireguard": {**config, "clientAddress": client_address}}
+
+
+def _active_token_in_connection(
+    connection: sqlite3.Connection, token: str
+) -> tuple[str, str]:
+    """Vérifie l’entitlement pendant le verrou SQLite, avant toute commande WG."""
+    try:
+        normalized = normalize_token(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Format de token invalide") from exc
+    digest = token_digest(normalized)
+    row = connection.execute(
+        "SELECT status, total_gb, used_gb, expires_at FROM tokens WHERE token_digest=?",
+        (digest,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Token inconnu")
+    if row["status"] == "revoked":
+        raise HTTPException(status_code=410, detail="Token révoqué")
+    if not row["expires_at"]:
+        raise HTTPException(status_code=409, detail="Token non activé")
+    try:
+        active = row["status"] == "active" and quota_status(
+            row["total_gb"], row["used_gb"], parse_utc(row["expires_at"])
+        ) == "active"
+    except (ValueError, TypeError):
+        active = False
+    if not active:
+        raise HTTPException(status_code=410, detail="Entitlement inactif")
+    return normalized, digest
+
+
+def _remove_stored_peer(
+    connection: sqlite3.Connection,
+    token_digest_value: str,
+    interface: str,
+    runner: object | None,
+) -> bool:
+    row = connection.execute(
+        "SELECT token_digest, public_key FROM wireguard_peers WHERE token_digest=?",
+        (token_digest_value,),
+    ).fetchone()
+    if row is None:
+        return False
+    remove_peer(interface, row["public_key"], runner=runner)
+    connection.execute(
+        "DELETE FROM wireguard_peers WHERE token_digest=?", (token_digest_value,)
+    )
+    return True
 
 
 def _entitlement(settings: Settings, token: str) -> dict[str, object]:
@@ -323,7 +417,7 @@ def _entitlement(settings: Settings, token: str) -> dict[str, object]:
     return result
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, wg_runner: object | None = None) -> FastAPI:
     current = settings or Settings.from_env()
 
     @asynccontextmanager
@@ -359,6 +453,107 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _entitlement(current, token)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Format de token invalide") from exc
+
+    @app.post("/wireguard/peers", status_code=201)
+    def provision_wireguard_peer(
+        body: WireGuardPeerRequest,
+        response: Response,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, object]:
+        _check_api_key(current, authorization)
+        try:
+            normalized_key = normalize_public_key(body.publicKey)
+        except WireGuardError as exc:
+            raise HTTPException(status_code=400, detail="Clé publique WireGuard invalide") from exc
+
+        try:
+            current.validate_for_wireguard()
+            normalize_public_key(current.wireguard_server_public_key)
+            network = ipaddress.ip_network(current.wireguard_network, strict=True)
+            reserved_ip = current.wireguard_server_address or str(next(network.hosts()))
+            reserved_ip = str(ipaddress.ip_interface(reserved_ip).ip)
+            if network.version != 4 or ipaddress.ip_address(reserved_ip) not in network:
+                raise ValueError
+        except (ConfigurationError, WireGuardError, ValueError, StopIteration) as exc:
+            raise HTTPException(status_code=503, detail="WireGuard non configuré") from exc
+
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            _, digest = _active_token_in_connection(connection, body.token)
+            linked = connection.execute(
+                "SELECT public_key, client_address FROM wireguard_peers WHERE token_digest=?",
+                (digest,),
+            ).fetchone()
+            if linked is not None:
+                if linked["public_key"] != normalized_key:
+                    raise HTTPException(status_code=409, detail="Token déjà lié à une autre clé")
+                response.status_code = 200
+                return _peer_response(current, linked["client_address"])
+
+            key_owner = connection.execute(
+                "SELECT token_digest FROM wireguard_peers WHERE public_key=?",
+                (normalized_key,),
+            ).fetchone()
+            if key_owner is not None:
+                raise HTTPException(status_code=409, detail="Clé déjà liée à un autre token")
+            try:
+                existing_keys, existing_addresses = peer_state(
+                    current.wireguard_interface, runner=wg_runner
+                )
+                if normalized_key in existing_keys:
+                    raise HTTPException(status_code=409, detail="Clé WireGuard déjà présente")
+                database_addresses = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT client_address FROM wireguard_peers"
+                    ).fetchall()
+                }
+                allocated = allocate_client_ip(
+                    current.wireguard_network,
+                    database_addresses | existing_addresses,
+                    reserved_ip=reserved_ip,
+                )
+                client_address = f"{ipaddress.ip_interface(allocated).ip}/32"
+                apply_peer(
+                    current.wireguard_interface,
+                    PeerConfig(normalized_key, client_address),
+                    runner=wg_runner,
+                )
+                try:
+                    connection.execute(
+                        "INSERT INTO wireguard_peers (token_digest, public_key, client_address, created_at) VALUES (?, ?, ?, ?)",
+                        (digest, normalized_key, client_address, utc_now_iso()),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    # N’enlever que le peer que cette opération vient d’ajouter.
+                    remove_peer(current.wireguard_interface, normalized_key, runner=wg_runner)
+                    raise HTTPException(status_code=409, detail="Peer déjà provisionné") from exc
+            except HTTPException:
+                raise
+            except (RuntimeError, WireGuardError, sqlite3.Error) as exc:
+                raise HTTPException(status_code=503, detail="Opération WireGuard indisponible") from exc
+            return _peer_response(current, client_address)
+
+    @app.delete("/wireguard/peers")
+    def delete_wireguard_peer(
+        body: TokenRequest,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, object]:
+        _check_api_key(current, authorization)
+        try:
+            normalized = normalize_token(body.token)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Format de token invalide") from exc
+        digest = token_digest(normalized)
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                removed = _remove_stored_peer(
+                    connection, digest, current.wireguard_interface, wg_runner
+                )
+            except (RuntimeError, WireGuardError, sqlite3.Error) as exc:
+                raise HTTPException(status_code=503, detail="Suppression WireGuard impossible") from exc
+        return {"ok": True, "removed": removed}
 
     @app.post("/admin/login")
     def admin_login(body: AdminLoginRequest) -> dict[str, object]:
@@ -425,17 +620,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Format de token invalide") from exc
         with connect_database(current.database_path) as connection:
-            changed = connection.execute(
-                "UPDATE tokens SET status='revoked' WHERE token_digest=?",
-                (token_digest(normalized),),
-            ).rowcount
-            if changed:
+            connection.execute("BEGIN IMMEDIATE")
+            digest = token_digest(normalized)
+            row = connection.execute(
+                "SELECT status FROM tokens WHERE token_digest=?", (digest,)
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Token inconnu")
+            connection.execute("UPDATE tokens SET status='revoked' WHERE token_digest=?", (digest,))
+            try:
+                _remove_stored_peer(
+                    connection, digest, current.wireguard_interface, wg_runner
+                )
+            except (RuntimeError, WireGuardError, sqlite3.Error) as exc:
+                raise HTTPException(status_code=503, detail="Suppression WireGuard impossible") from exc
+            if row["status"] != "revoked":
                 connection.execute(
                     "INSERT INTO admin_events (admin_user, action, token_fingerprint, created_at) VALUES (?, ?, ?, ?)",
                     (admin, "revoke", f"{normalized[:7]}…{normalized[-4:]}", utc_now_iso()),
                 )
-        if not changed:
-            raise HTTPException(status_code=404, detail="Token inconnu")
         return {"ok": True, "status": "revoked"}
 
     @app.get("/admin/tokens")

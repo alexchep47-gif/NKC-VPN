@@ -70,7 +70,7 @@ jobs:
           test -n "$NKC_SERVER_HOST" || { echo "NKC_SERVER_HOST manquant"; exit 1; }
           test -n "$NKC_SERVER_PORT" || { echo "NKC_SERVER_PORT manquant"; exit 1; }
           test -n "$NKC_PROTOCOL" || { echo "NKC_PROTOCOL manquant"; exit 1; }
-          flutter build apk --release --build-name=2.6.0 --build-number=40 \
+          flutter build apk --release --build-name=2.6.0 --build-number=41 \
             --dart-define=NKC_API_BASE_URL="$NKC_API_BASE_URL" \
             --dart-define=NKC_API_KEY="$NKC_API_KEY" \
             --dart-define=NKC_SERVER_HOST="$NKC_SERVER_HOST" \
@@ -109,6 +109,8 @@ jobs:
           body: |
             NKC VPN 2.6.0 — Android 9+
 
+            - Tunnel WireGuard Android natif : création du peer, démarrage du tunnel et état Connecté synchronisé après handshake
+            - Indicateur d’accueil et courbe de débit synchronisés aux stages du tunnel natif
             - Service VPN foreground persistant : quitter l’application ou changer d’onglet ne coupe plus le service natif
             - Parrainage : saisie du code du parrain et bouton « Obtenir » uniquement après 5 validations
             - Notification immédiate et affichage du forfait après activation admin locale
@@ -120,7 +122,7 @@ jobs:
 
             **Installation**
             1. Télécharge `NKC-VPN-v2.6.0.apk`
-            2. Installe par-dessus (versionCode 40)
+            2. Installe par-dessus (versionCode 41)
           files: dist/NKC-VPN-v2.6.0.apk
           draft: false
           prerelease: false
