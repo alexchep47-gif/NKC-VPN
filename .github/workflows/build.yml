@@ -53,7 +53,9 @@ jobs:
           python-version: "3.12"
 
       - name: Smoke check NKC API over HTTPS
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # Les pull requests valident le code localement sans dépendre de l'état du VPS.
+        # Le smoke test réseau reste actif sur les pushes, tags et lancements manuels.
+        if: github.event_name != 'pull_request'
         env:
           NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'https://nkcvpn.duckdns.org:8443' }}
         run: |
@@ -86,7 +88,7 @@ jobs:
           fi
 
       - name: Smoke check NKC API Bearer authentication (read-only)
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request'
         env:
           NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'https://nkcvpn.duckdns.org:8443' }}
           NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
