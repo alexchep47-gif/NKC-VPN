@@ -123,6 +123,13 @@ class ApiIntegrationTests(unittest.TestCase):
 
     def test_one_account_is_bound_to_one_device(self):
         first = self.create_client_session()
+        with connect_database(self.settings.database_path) as connection:
+            rows = connection.execute(
+                "SELECT token_digest, token_fingerprint FROM tokens WHERE token_fingerprint=?",
+                ("NKC-ABC…UVWX",),
+            ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["token_digest"])
         same_device = self.client.post(
             "/v1/session", json={"token": TOKEN, "deviceId": "device-id-00000001"}
         )

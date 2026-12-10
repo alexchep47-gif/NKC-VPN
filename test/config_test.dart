@@ -9,7 +9,7 @@ void main() {
     expect(config.isComplete, isTrue);
     expect(config.missingKeys, isEmpty);
     expect(config.canConnect, isTrue);
-    expect(config.apiBaseUrl, 'https://nkcvpn.duckdns.org:2053/panel/');
+    expect(config.apiBaseUrl, 'https://nkcvpn.duckdns.org:8443');
   });
 
   test('AppConfig reports a missing API URL', () {

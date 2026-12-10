@@ -76,7 +76,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Test
-        run: flutter test --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:2053/panel/
+        run: flutter test --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:8443
 
       - name: Download and verify official libXray Android AAR
         shell: bash
@@ -157,7 +157,7 @@ jobs:
           echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Build release candidate APK
-        run: flutter build apk --release --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:2053/panel/
+        run: flutter build apk --release --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:8443
 
       - name: Verify and checksum APK
         shell: bash

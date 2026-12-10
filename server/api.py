@@ -120,6 +120,11 @@ def normalize_token(raw: str) -> str:
 
 
 def token_digest(token: str) -> str:
+    return hashlib.sha256(token.replace("-", "").encode("utf-8")).hexdigest()
+
+
+def legacy_token_digest(token: str) -> str:
+    """Digest used by pre-canonical deployments that retained token hyphens."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
@@ -639,21 +644,34 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Format de token invalide") from exc
         digest = token_digest(token)
+        legacy_digest = legacy_token_digest(token)
         now = datetime.now(timezone.utc).isoformat()
         with connect_database(current.database_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT * FROM tokens WHERE token_digest=?", (digest,)
             ).fetchone()
+            if row is None and legacy_digest != digest:
+                row = connection.execute(
+                    "SELECT * FROM tokens WHERE token_digest=?", (legacy_digest,)
+                ).fetchone()
             if row is None:
+                fingerprint = token_fingerprint(token)
+                collision = connection.execute(
+                    "SELECT id FROM tokens WHERE token_fingerprint=?", (fingerprint,)
+                ).fetchone()
+                if collision is not None:
+                    raise HTTPException(status_code=409, detail="Collision de fingerprint; génère un nouveau token")
                 referral_code = _new_referral_code(connection)
                 connection.execute(
                     "INSERT INTO tokens(token_digest, token_fingerprint, status, created_at, device_digest, device_bound_at, referral_code) VALUES(?, ?, 'unactivated', ?, ?, ?, ?)",
-                    (digest, token_fingerprint(token), now, device, now, referral_code),
+                    (digest, fingerprint, now, device, now, referral_code),
                 )
                 row = connection.execute(
                     "SELECT * FROM tokens WHERE token_digest=?", (digest,)
                 ).fetchone()
+                if row is None or row["token_fingerprint"] != fingerprint:
+                    raise HTTPException(status_code=500, detail="Token généré non retrouvé après insertion")
             elif row["device_digest"] and not hmac.compare_digest(row["device_digest"], device):
                 raise HTTPException(status_code=409, detail="Ce compte est déjà associé à un autre appareil")
             elif not row["device_digest"]:
@@ -664,7 +682,7 @@ def create_app(
                 row = connection.execute(
                     "SELECT * FROM tokens WHERE token_digest=?", (digest,)
                 ).fetchone()
-        access = issue_jwt(digest, "client", current, device)
+        access = issue_jwt(str(row["token_digest"]), "client", current, device)
         return {"ok": True, "accessToken": access, "tokenType": "Bearer", "entitlement": _entitlement(row)}
 
     @app.get("/v1/me")
@@ -891,16 +909,25 @@ def create_app(
         if not body.plan_name.strip():
             raise HTTPException(status_code=400, detail="Nom de forfait invalide")
         digest = token_digest(token)
+        legacy_digest = legacy_token_digest(token)
         now = datetime.now(timezone.utc)
         expires = now + timedelta(days=body.days)
         fingerprint = token_fingerprint(token)
         with connect_database(current.database_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT * FROM tokens WHERE token_digest=?", (digest,)).fetchone()
+            if row is None and legacy_digest != digest:
+                row = connection.execute("SELECT * FROM tokens WHERE token_digest=?", (legacy_digest,)).fetchone()
             if row and row["status"] == "revoked":
                 raise HTTPException(status_code=409, detail="Le token est révoqué; lever la révocation avant réactivation")
             if token_id is not None and row and int(row["id"]) != token_id:
                 raise HTTPException(status_code=404, detail="Token administrateur introuvable")
+            if row is None:
+                collision = connection.execute(
+                    "SELECT id FROM tokens WHERE token_fingerprint=?", (fingerprint,)
+                ).fetchone()
+                if collision is not None:
+                    raise HTTPException(status_code=409, detail="Collision de fingerprint; génère un nouveau token")
             up = int(row["last_uplink_bytes"] or 0) if row else 0
             down = int(row["last_downlink_bytes"] or 0) if row else 0
             email = str(row["xray_email"] or "") if row else ""
@@ -914,20 +941,27 @@ def create_app(
         total_gb = UNLIMITED_GB if body.total_gb == 0 or body.total_gb >= 500 else float(body.total_gb)
         with connect_database(current.database_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                """INSERT INTO tokens(token_digest, token_fingerprint, plan_name, total_gb, used_gb,
-                    bandwidth_mbps, activated_at, expires_at, status, created_at, last_uplink_bytes, last_downlink_bytes)
-                    VALUES(?, ?, ?, ?, 0, ?, ?, ?, 'active', ?, ?, ?)
-                    ON CONFLICT(token_digest) DO UPDATE SET token_fingerprint=excluded.token_fingerprint,
-                    plan_name=excluded.plan_name, total_gb=excluded.total_gb, used_gb=0,
-                    bandwidth_mbps=excluded.bandwidth_mbps, activated_at=excluded.activated_at,
-                    expires_at=excluded.expires_at, status='active', last_uplink_bytes=excluded.last_uplink_bytes,
-                    last_downlink_bytes=excluded.last_downlink_bytes""",
-                (digest, fingerprint, body.plan_name.strip(), total_gb, body.bandwidth_mbps,
-                 now.isoformat(), expires.isoformat(), now.isoformat(), up, down),
-            )
+            if row is None:
+                connection.execute(
+                    """INSERT INTO tokens(token_digest, token_fingerprint, plan_name, total_gb, used_gb,
+                        bandwidth_mbps, activated_at, expires_at, status, created_at, last_uplink_bytes, last_downlink_bytes)
+                        VALUES(?, ?, ?, ?, 0, ?, ?, ?, 'active', ?, ?, ?)""",
+                    (digest, fingerprint, body.plan_name.strip(), total_gb, body.bandwidth_mbps,
+                     now.isoformat(), expires.isoformat(), now.isoformat(), up, down),
+                )
+                saved = connection.execute("SELECT * FROM tokens WHERE token_digest=?", (digest,)).fetchone()
+            else:
+                connection.execute(
+                    """UPDATE tokens SET token_fingerprint=?, plan_name=?, total_gb=?, used_gb=0,
+                        bandwidth_mbps=?, activated_at=?, expires_at=?, status='active',
+                        last_uplink_bytes=?, last_downlink_bytes=? WHERE id=?""",
+                    (fingerprint, body.plan_name.strip(), total_gb, body.bandwidth_mbps,
+                     now.isoformat(), expires.isoformat(), up, down, row["id"]),
+                )
+                saved = connection.execute("SELECT * FROM tokens WHERE id=?", (row["id"],)).fetchone()
+            if saved is None or saved["token_fingerprint"] != fingerprint:
+                raise HTTPException(status_code=500, detail="Token non retrouvé après activation")
             _audit(connection, admin, "activate", fingerprint)
-            saved = connection.execute("SELECT * FROM tokens WHERE token_digest=?", (digest,)).fetchone()
         if saved["xray_active"] and traffic_shaper is not None:
             try:
                 traffic_shaper.apply(int(saved["xray_mark"]), float(body.bandwidth_mbps))
