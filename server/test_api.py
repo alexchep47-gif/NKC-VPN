@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -75,6 +76,32 @@ class FakeShaper:
         self.calls.append("remove")
         self.rates.pop(mark, None)
         self.removed.append(mark)
+
+
+class SettingsDefaultsTests(unittest.TestCase):
+    def test_xray_defaults_match_server_configuration(self):
+        with tempfile.TemporaryDirectory() as data_dir, patch.dict(
+            "os.environ", {"NKC_DATA_DIR": data_dir}, clear=True
+        ):
+            settings = Settings.from_env()
+
+        self.assertEqual(settings.xray_api_address, "127.0.0.1:62789")
+        self.assertEqual(settings.xray_inbound_tag, "in-443-tcp")
+
+    def test_xray_settings_can_be_overridden_from_environment(self):
+        with tempfile.TemporaryDirectory() as data_dir, patch.dict(
+            "os.environ",
+            {
+                "NKC_DATA_DIR": data_dir,
+                "NKC_XRAY_API_ADDRESS": "127.0.0.1:12345",
+                "NKC_XRAY_INBOUND_TAG": "custom-inbound",
+            },
+            clear=True,
+        ):
+            settings = Settings.from_env()
+
+        self.assertEqual(settings.xray_api_address, "127.0.0.1:12345")
+        self.assertEqual(settings.xray_inbound_tag, "custom-inbound")
 
 
 class ApiIntegrationTests(unittest.TestCase):

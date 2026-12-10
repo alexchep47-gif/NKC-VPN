@@ -47,8 +47,8 @@ class Settings:
     reality_short_id: str = ""
     xray_flow: str = "xtls-rprx-vision"
     xray_executable: str = ""
-    xray_api_address: str = "127.0.0.1:10085"
-    xray_inbound_tag: str = "nkc-vless-in"
+    xray_api_address: str = "127.0.0.1:62789"
+    xray_inbound_tag: str = "in-443-tcp"
     admin_user: str = ""
     admin_password_hash: str = ""
     admin_user_2: str = ""
@@ -85,8 +85,8 @@ class Settings:
             reality_short_id=os.getenv("NKC_REALITY_SHORT_ID", "").strip(),
             xray_flow=os.getenv("NKC_XRAY_FLOW", "xtls-rprx-vision").strip(),
             xray_executable=os.getenv("NKC_XRAY_EXECUTABLE", "").strip(),
-            xray_api_address=os.getenv("NKC_XRAY_API_ADDRESS", "127.0.0.1:10085").strip(),
-            xray_inbound_tag=os.getenv("NKC_XRAY_INBOUND_TAG", "nkc-vless-in").strip(),
+            xray_api_address=os.getenv("NKC_XRAY_API_ADDRESS", "127.0.0.1:62789").strip(),
+            xray_inbound_tag=os.getenv("NKC_XRAY_INBOUND_TAG", "in-443-tcp").strip(),
             admin_user=os.getenv("NKC_ADMIN_USER", "").strip(),
             admin_password_hash=os.getenv("NKC_ADMIN_PASSWORD_HASH", "").strip(),
             admin_user_2=os.getenv("NKC_ADMIN_USER_2", "").strip(),

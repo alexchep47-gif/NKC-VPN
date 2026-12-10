@@ -4,13 +4,15 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v3.*'
   pull_request:
     branches:
       - main
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   validate-android:
@@ -156,8 +158,8 @@ jobs:
           echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
-      - name: Build release candidate APK
-        run: flutter build apk --release --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:8443
+      - name: Build release APK (ARM 32/64 bits)
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:8443
 
       - name: Verify and checksum APK
         shell: bash
@@ -169,15 +171,40 @@ jobs:
           unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
           grep -qx 'AndroidManifest.xml' "$RUNNER_TEMP/apk-files.txt"
           mkdir -p dist
-          cp "$apk" dist/NKC-VPN-XRAY-v3.0.0-candidate.apk
-          size_bytes="$(stat -c%s dist/NKC-VPN-XRAY-v3.0.0-candidate.apk)"
-          test "$size_bytes" -le $((100 * 1024 * 1024))
-          sha256sum dist/NKC-VPN-XRAY-v3.0.0-candidate.apk
+          cp "$apk" dist/NKC-VPN-v3.0.1.apk
+          size_bytes="$(stat -c%s dist/NKC-VPN-v3.0.1.apk)"
+          echo "APK size: ${size_bytes} bytes"
+          test "$size_bytes" -le 70000000 || {
+            echo "APK exceeds the 70 MB release limit"
+            exit 1
+          }
+          sha256sum dist/NKC-VPN-v3.0.1.apk
 
-      - name: Upload candidate artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-XRAY-v3.0.0-candidate
-          path: dist/NKC-VPN-XRAY-v3.0.0-candidate.apk
+          name: NKC-VPN-v3.0.1
+          path: dist/NKC-VPN-v3.0.1.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: NKC VPN v3.0.1
+          body: |
+            Correctif backend Xray pour la création de comptes.
+
+            - Valeurs Xray par défaut alignées sur le VPS : API `127.0.0.1:62789`, inbound `in-443-tcp`.
+            - Android 9+ ; APK pour ARM 32 bits (`armeabi-v7a`) et ARM 64 bits (`arm64-v8a`).
+            - APK contrôlé par le workflow et limité à 70 Mo (70 000 000 octets).
+            - Xray uniquement ; aucun support WireGuard.
+          files: dist/NKC-VPN-v3.0.1.apk
+          draft: false
+          prerelease: false
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

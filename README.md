@@ -17,6 +17,7 @@ Slogan : *Un VPN rapide, stable et simple.*
 3. Autorise les sources inconnues, puis installe.
 
 Android 9+ · APK < 70 Mo.
+L’APK de release cible les appareils ARM 32 bits (`armeabi-v7a`) et 64 bits (`arm64-v8a`).
 
 ## Fonctionnalités
 
@@ -40,11 +41,11 @@ flutter test
 python3 -m unittest discover -s server -p 'test_*.py'
 ```
 
-`.env.example` décrit uniquement les variables privées du backend VPS. Ne jamais committer `.env`, les identifiants admin en clair, les secrets JWT ou l’AAR libXray. La CI télécharge l’AAR officiel et contrôle son SHA-256 avant de compiler l’APK.
+`.env.example` décrit uniquement les variables privées du backend VPS. Les valeurs Xray par défaut correspondent au serveur : `NKC_XRAY_API_ADDRESS=127.0.0.1:62789` et `NKC_XRAY_INBOUND_TAG=in-443-tcp`. L’API Xray doit rester sur loopback. Après une modification de configuration sur le VPS, redémarrer `nkc-api` pour appliquer les variables. Ne jamais committer `.env`, les identifiants admin en clair, les secrets JWT ou l’AAR libXray. La CI télécharge l’AAR officiel et contrôle son SHA-256 avant de compiler l’APK.
 
 Les routes de l’application sont celles du backend NKC VPN (`/v1/*` et `/api/referral/*`). L’URL `/panel/` désigne le chemin public configuré par le VPS ; l’interface d’administration x-ui ne remplace pas le backend métier NKC VPN.
 
-Le workflow GitHub Actions valide et dépose un artefact candidat. Le tunnel n’est considéré comme validé qu’après un build Android vert et un essai réel sur appareil. Le partage hotspot complet dépend aussi du forwarding/NAT Android ; les routes VPN ne suffisent pas à elles seules à faire entrer le trafic des clients tethering dans un `VpnService`.
+Le workflow GitHub Actions analyse, teste et compile l’APK de release pour ARM 32/64 bits, vérifie que sa taille ne dépasse pas 70 Mo (70 000 000 octets), puis publie la release corrective au push du tag `v3.0.1`. Le tunnel n’est considéré comme validé qu’après un build Android vert et un essai réel sur appareil. Le partage hotspot complet dépend aussi du forwarding/NAT Android ; les routes VPN ne suffisent pas à elles seules à faire entrer le trafic des clients tethering dans un `VpnService`.
 
 ## GitHub Pages
 

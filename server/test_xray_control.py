@@ -28,14 +28,14 @@ class XrayControllerTests(unittest.TestCase):
     def setUp(self):
         self.runner = FakeRunner()
         self.controller = XrayController(
-            "/opt/xray", "127.0.0.1:10085", "vless-in", runner=self.runner
+            "/opt/xray", "127.0.0.1:62789", "in-443-tcp", runner=self.runner
         )
 
     def assert_config_call(self, command, *, append=False):
         argv, kwargs = self.runner.calls[-1]
         self.assertEqual(argv[:3], ["/opt/xray", "api", command])
         self.assertIn("--server", argv)
-        self.assertIn("127.0.0.1:10085", argv)
+        self.assertIn("127.0.0.1:62789", argv)
         self.assertNotIn("--config", argv)
         self.assertEqual("--append" in argv, append)
         self.assertTrue(argv[-1].endswith(".json"))
@@ -51,7 +51,7 @@ class XrayControllerTests(unittest.TestCase):
         self.assert_config_call("adu")
         added = self.runner.configs[-1][1]
         inbound = added["inbounds"][0]
-        self.assertEqual(inbound["tag"], "vless-in")
+        self.assertEqual(inbound["tag"], "in-443-tcp")
         self.assertEqual(inbound["protocol"], "vless")
         self.assertEqual(inbound["settings"]["clients"], [
             {"id": secret_uuid, "email": email}
@@ -60,8 +60,8 @@ class XrayControllerTests(unittest.TestCase):
         self.controller.remove_user(email)
         argv, kwargs = self.runner.calls[-1]
         self.assertEqual(argv, [
-            "/opt/xray", "api", "rmu", "--server", "127.0.0.1:10085",
-            "--tag", "vless-in", email,
+            "/opt/xray", "api", "rmu", "--server", "127.0.0.1:62789",
+            "--tag", "in-443-tcp", email,
         ])
         self.assertNotIn("--config", argv)
         self.assertFalse(kwargs["shell"])
@@ -87,7 +87,7 @@ class XrayControllerTests(unittest.TestCase):
         self.controller.remove_routing_rule("nkc-rule-acct")
         argv, _ = self.runner.calls[-1]
         self.assertEqual(argv, [
-            "/opt/xray", "api", "rmrules", "--server", "127.0.0.1:10085",
+            "/opt/xray", "api", "rmrules", "--server", "127.0.0.1:62789",
             "nkc-rule-acct",
         ])
         self.assertNotIn("--config", argv)
@@ -95,7 +95,7 @@ class XrayControllerTests(unittest.TestCase):
         self.controller.remove_outbound("nkc-out-acct")
         argv, _ = self.runner.calls[-1]
         self.assertEqual(argv, [
-            "/opt/xray", "api", "rmo", "--server", "127.0.0.1:10085",
+            "/opt/xray", "api", "rmo", "--server", "127.0.0.1:62789",
             "nkc-out-acct",
         ])
         self.assertNotIn("--config", argv)
@@ -112,7 +112,7 @@ class XrayControllerTests(unittest.TestCase):
         })
         argv, kwargs = self.runner.calls[-1]
         self.assertEqual(argv, [
-            "/opt/xray", "api", "statsquery", "--server", "127.0.0.1:10085",
+            "/opt/xray", "api", "statsquery", "--server", "127.0.0.1:62789",
             "--pattern", pattern,
         ])
         self.assertFalse(kwargs["shell"])
