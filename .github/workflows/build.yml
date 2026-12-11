@@ -271,7 +271,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: NKC VPN ${{ steps.release_version.outputs.tag_name }}
           body: |
-            Version basée sur le code de v3.0.1, avec les corrections API et contrôles de release.
+            Version basée sur le tag v3.0.2, avec une politique réseau Android HTTPS explicite pour l’API.
 
             - URL de base API et contrôles santé/authentification mis à jour pour HTTPS sur le port 8443.
             - APK Android ARM 32 bits (`armeabi-v7a`) et ARM 64 bits (`arm64-v8a`).
