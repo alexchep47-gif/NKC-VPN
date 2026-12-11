@@ -52,20 +52,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Smoke check NKC API over HTTP
+      - name: Smoke check NKC API over HTTPS
         # Les pull requests valident le code localement sans dépendre de l'état du VPS.
         # Le smoke test réseau reste actif sur les pushes, tags et lancements manuels.
         if: github.event_name != 'pull_request'
         env:
-          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'http://77.216.224.147:8000' }}
+          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'https://api.nkc-vpn.online' }}
         run: |
           if [ -z "$NKC_API_BASE_URL" ]; then
             echo "NKC_API_BASE_URL is missing"
             exit 1
           fi
           API_URL="${NKC_API_BASE_URL%/}"
-          if [ "$API_URL" != "http://77.216.224.147:8000" ]; then
-            echo "NKC_API_BASE_URL must be http://77.216.224.147:8000"
+          if [ "$API_URL" != "https://api.nkc-vpn.online" ]; then
+            echo "NKC_API_BASE_URL must be https://api.nkc-vpn.online"
             exit 1
           fi
           HTTP_STATUS=$(curl --silent --show-error --fail --location --max-time 15 \
@@ -89,7 +89,7 @@ jobs:
       - name: Smoke check NKC API Bearer authentication (read-only)
         if: github.event_name != 'pull_request'
         env:
-          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'http://77.216.224.147:8000' }}
+          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'https://api.nkc-vpn.online' }}
           NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
         run: |
           set +x
@@ -119,9 +119,9 @@ jobs:
 
       - name: Build release APK (universal, Android 9+)
         env:
-          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'http://77.216.224.147:8000' }}
+          NKC_API_BASE_URL: ${{ secrets.NKC_API_BASE_URL || 'https://api.nkc-vpn.online' }}
           NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
-          NKC_SERVER_HOST: nkcvpn.duckdns.org
+          NKC_SERVER_HOST: nkcvpn.nkc-vpn.online
           NKC_SERVER_PORT: '443'
           NKC_PROTOCOL: vless-reality
         run: >-
