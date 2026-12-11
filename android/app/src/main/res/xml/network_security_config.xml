@@ -2,6 +2,6 @@
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
-        <domain>77.216.224.147</domain>
+        <domain includeSubdomains="false">nkcvpn.nkc-vpn.online</domain>
     </domain-config>
 </network-security-config>
