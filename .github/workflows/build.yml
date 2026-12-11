@@ -219,8 +219,21 @@ jobs:
       - name: Build release APK (ARM 32/64 bits)
         run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online:8443
 
+      - name: Derive release version from pubspec
+        id: release_version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*\([^+]*\)+.*/\1/p' pubspec.yaml | head -n 1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag_name=v${version}" >> "$GITHUB_OUTPUT"
+          echo "apk_filename=NKC-VPN-v${version}.apk" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=NKC-VPN-v${version}" >> "$GITHUB_OUTPUT"
+
       - name: Verify and checksum APK
         shell: bash
+        env:
+          APK_FILENAME: ${{ steps.release_version.outputs.apk_filename }}
         run: |
           set -euo pipefail
           apk='build/app/outputs/flutter-apk/app-release.apk'
@@ -229,38 +242,38 @@ jobs:
           unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
           grep -qx 'AndroidManifest.xml' "$RUNNER_TEMP/apk-files.txt"
           mkdir -p dist
-          cp "$apk" dist/NKC-VPN-v3.0.1.apk
-          size_bytes="$(stat -c%s dist/NKC-VPN-v3.0.1.apk)"
+          cp "$apk" "dist/$APK_FILENAME"
+          size_bytes="$(stat -c%s "dist/$APK_FILENAME")"
           echo "APK size: ${size_bytes} bytes"
           test "$size_bytes" -le 70000000 || {
             echo "APK exceeds the 70 MB release limit"
             exit 1
           }
-          sha256sum dist/NKC-VPN-v3.0.1.apk
+          sha256sum "dist/$APK_FILENAME"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NKC-VPN-v3.0.1
-          path: dist/NKC-VPN-v3.0.1.apk
+          name: ${{ steps.release_version.outputs.artifact_name }}
+          path: dist/${{ steps.release_version.outputs.apk_filename }}
           if-no-files-found: error
           retention-days: 14
 
       - name: Publish GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.1'
+        if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name == steps.release_version.outputs.tag_name
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ steps.release_version.outputs.tag_name }}
           target_commitish: ${{ github.sha }}
-          name: NKC VPN v3.0.1
+          name: NKC VPN ${{ steps.release_version.outputs.tag_name }}
           body: |
-            Correctif backend Xray pour la création de comptes.
+            Version basée sur le code de v3.0.1, avec les corrections API et contrôles de release.
 
-            - Valeurs Xray par défaut alignées sur le VPS : API `127.0.0.1:62789`, inbound `in-443-tcp`.
-            - Android 9+ ; APK pour ARM 32 bits (`armeabi-v7a`) et ARM 64 bits (`arm64-v8a`).
+            - URL de base API et contrôles santé/authentification mis à jour pour HTTPS sur le port 8443.
+            - APK Android ARM 32 bits (`armeabi-v7a`) et ARM 64 bits (`arm64-v8a`).
+            - Workflow : tests backend, analyse et tests Flutter, build release Android, contrôle d’intégrité et SHA-256.
             - APK contrôlé par le workflow et limité à 70 Mo (70 000 000 octets).
-            - Xray uniquement ; aucun support WireGuard.
-          files: dist/NKC-VPN-v3.0.1.apk
+          files: dist/${{ steps.release_version.outputs.apk_filename }}
           draft: false
           prerelease: false
           make_latest: true
