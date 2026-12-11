@@ -71,6 +71,64 @@ jobs:
       - name: Test backend
         run: python -m unittest discover -s server -p 'test_*.py'
 
+
+      - name: Smoke check NKC API over HTTPS
+        # Les pull requests valident le code localement sans dépendre de l'état du VPS.
+        # Le smoke test réseau reste actif sur les pushes, tags et lancements manuels.
+        if: github.event_name != 'pull_request'
+        env:
+          NKC_API_BASE_URL: https://api.nkc-vpn.online:8443
+        run: |
+          if [ -z "$NKC_API_BASE_URL" ]; then
+            echo "NKC_API_BASE_URL is missing"
+            exit 1
+          fi
+          API_URL="${NKC_API_BASE_URL%/}"
+          if [ "$API_URL" != "https://api.nkc-vpn.online:8443" ]; then
+            echo "NKC_API_BASE_URL must be https://api.nkc-vpn.online:8443"
+            exit 1
+          fi
+          HTTP_STATUS=$(curl --silent --show-error --fail --location --max-time 15 \
+            --output /dev/null --write-out '%{http_code}' "$API_URL/health")
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "NKC API health check failed (HTTP $HTTP_STATUS)"
+            exit 1
+          fi
+          echo "NKC API health check passed (HTTP $HTTP_STATUS)"
+
+      - name: Validate required API credential
+        if: github.event_name != 'pull_request'
+        env:
+          NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
+        run: |
+          if [ -z "$NKC_API_KEY" ]; then
+            echo "NKC_API_KEY is missing; refusing to build an APK that cannot authenticate."
+            exit 1
+          fi
+
+      - name: Smoke check NKC API Bearer authentication (read-only)
+        if: github.event_name != 'pull_request'
+        env:
+          NKC_API_BASE_URL: https://api.nkc-vpn.online:8443
+          NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
+        run: |
+          set +x
+          API_URL="${NKC_API_BASE_URL%/}"
+          SMOKE_TOKEN=$(python3 -c 'import secrets; print("NKC-" + "-".join(secrets.token_hex(2).upper() for _ in range(6)))')
+          HTTP_STATUS=$(curl --silent --show-error --max-time 15 \
+            --output /dev/null --write-out '%{http_code}' \
+            --get --data-urlencode "token=$SMOKE_TOKEN" \
+            --header "Authorization: Bearer ${NKC_API_KEY}" \
+            "$API_URL/status")
+          if [ "$HTTP_STATUS" = "404" ]; then
+            echo "NKC API Bearer authentication passed (unknown smoke token rejected as expected)."
+          elif [ "$HTTP_STATUS" = "401" ]; then
+            echo "NKC API rejected the configured Bearer credential (HTTP 401). Check the Actions secret NKC_API_KEY."
+            exit 1
+          else
+            echo "NKC API auth smoke check returned unexpected HTTP $HTTP_STATUS"
+            exit 1
+          fi
       - name: Prepare brand assets
         run: dart run tool/prepare_assets.dart
 
@@ -78,7 +136,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Test
-        run: flutter test --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:8443
+        run: flutter test --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online:8443
 
       - name: Download and verify official libXray Android AAR
         shell: bash
@@ -159,7 +217,7 @@ jobs:
           echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Build release APK (ARM 32/64 bits)
-        run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=NKC_API_BASE_URL=https://nkcvpn.duckdns.org:8443
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online:8443
 
       - name: Verify and checksum APK
         shell: bash
