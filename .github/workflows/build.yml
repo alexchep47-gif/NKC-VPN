@@ -219,6 +219,10 @@ jobs:
       - name: Build release APK (ARM 32/64 bits)
         run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online:8443
 
+      - name: Run Android release Lint
+        working-directory: android
+        run: ./gradlew :app:lintVitalRelease
+
       - name: Derive release version from pubspec
         id: release_version
         shell: bash
