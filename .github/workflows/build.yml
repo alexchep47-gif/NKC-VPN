@@ -261,23 +261,23 @@ jobs:
               "$apk"
             mv "$RUNNER_TEMP/nkc-release-signed.apk" "$apk"
           }
-          if ! "$apksigner" verify "$apk" >/dev/null 2>&1; then
+          verify_output="$RUNNER_TEMP/apksigner-verify.txt"
+          if ! "$apksigner" verify --verbose "$apk" > "$verify_output" 2>&1; then
             echo "APK signature missing or invalid; signing with the CI release keystore"
             sign_with_release_keystore
           fi
-          verify_output="$RUNNER_TEMP/apksigner-verify.txt"
-          "$apksigner" verify --verbose --print-certs "$apk" > "$verify_output"
-          expected_cert_sha256="$(keytool -exportcert -alias "$ANDROID_KEY_ALIAS" -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | awk '{print $1}')"
-          actual_cert_sha256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print $2; exit }' "$verify_output")"
-          if [[ -z "$actual_cert_sha256" || "${actual_cert_sha256,,}" != "${expected_cert_sha256,,}" ]]; then
-            echo "APK signer differs from the CI release keystore; re-signing with the CI release keystore"
-            sign_with_release_keystore
-            "$apksigner" verify --verbose --print-certs "$apk" > "$verify_output"
-            actual_cert_sha256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print $2; exit }' "$verify_output")"
+          "$apksigner" verify --verbose --print-certs "$apk" > "$verify_output" 2>&1
+          expected_cert_sha256="$(keytool -exportcert -alias "$ANDROID_KEY_ALIAS" -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | awk '{print tolower($1)}')"
+          actual_cert_sha256="$(awk '/Signer #1 certificate SHA-256 digest:/ { sub(/^.*digest:[[:space:]]*/, ""); print; exit }' "$verify_output" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          if [[ -z "$actual_cert_sha256" ]]; then
+            echo "Could not read the APK signer SHA-256 fingerprint from apksigner output"
+            cat "$verify_output"
+            exit 1
           fi
-          test -n "$actual_cert_sha256"
-          test "${actual_cert_sha256,,}" = "${expected_cert_sha256,,}"
-          "$apksigner" verify --verbose "$apk" >/dev/null
+          if [[ "$actual_cert_sha256" != "$expected_cert_sha256" ]]; then
+            echo "APK signer does not match the injected CI release keystore"
+            exit 1
+          fi
           echo "APK signature verified against the injected CI release keystore"
           unzip -t "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
