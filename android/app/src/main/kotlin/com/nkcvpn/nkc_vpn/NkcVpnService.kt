@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.VpnService
+import android.system.Os
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -30,6 +31,7 @@ class NkcVpnService : VpnService() {
 
         @Volatile
         var currentState: String = "disconnected"
+        @Volatile var lastErrorDetail: String = ""
             private set
 
         fun start(context: Context, profileJson: String) {
@@ -118,10 +120,12 @@ class NkcVpnService : VpnService() {
                 LibXray.registerListenerController(dialerController)
                 controllersRegistered = true
             }
+            Os.setenv("xray.tun.fd", tunnel!!.fd.toString(), true)
             val xrayJson = buildXrayConfig(profile, tunnel!!.fd, physicalInterfaceName)
             val response = invoke("runXray", xrayJson)
             if (!response.optBoolean("success", false)) {
-                throw IllegalStateException("libXray rejected the configuration")
+                val errDetail = response.optString("error", response.optString("message", "unknown")).take(160)
+                throw IllegalStateException("libXray rejected: $errDetail")
             }
             xrayStarted = true
 
@@ -135,7 +139,8 @@ class NkcVpnService : VpnService() {
             if (!running) throw IllegalStateException("Xray did not enter running state")
             currentState = "connected"
         } catch (error: Exception) {
-            Log.e("NkcVpnService", "Tunnel startup failed (${error.javaClass.simpleName})")
+            lastErrorDetail = "${error.javaClass.simpleName}: ${error.message ?: "unknown"}"
+            Log.e("NkcVpnService", "Tunnel startup failed ($lastErrorDetail)")
             stopTunnelInternal()
             currentState = "error"
             stopSelf(startId)
@@ -155,7 +160,7 @@ class NkcVpnService : VpnService() {
         require(host.isNotEmpty() && !host.any { it.isWhitespace() })
         require(port in 1..65535)
         UUID.fromString(uuid)
-        require(serverName.isNotEmpty() && publicKey.isNotEmpty() && shortId.isNotEmpty())
+        require(serverName.isNotEmpty() && publicKey.isNotEmpty())
 
         val user = JSONObject()
             .put("id", uuid)
@@ -195,7 +200,6 @@ class NkcVpnService : VpnService() {
 
         return JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
-            .put("env", JSONObject().put("xray.tun.fd", tunFd.toString()))
             .put(
                 "inbounds",
                 JSONArray().put(
