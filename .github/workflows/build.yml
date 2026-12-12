@@ -242,6 +242,43 @@ jobs:
           set -euo pipefail
           apk='build/app/outputs/flutter-apk/app-release.apk'
           test -s "$apk"
+          : "${ANDROID_KEYSTORE_PATH:?release keystore path missing}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?release keystore password missing}"
+          : "${ANDROID_KEY_ALIAS:?release key alias missing}"
+          : "${ANDROID_KEY_PASSWORD:?release key password missing}"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$sdk_root"
+          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          sign_with_release_keystore() {
+            echo "Signing APK with the injected CI release keystore"
+            "$apksigner" sign \
+              --ks "$ANDROID_KEYSTORE_PATH" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$RUNNER_TEMP/nkc-release-signed.apk" \
+              "$apk"
+            mv "$RUNNER_TEMP/nkc-release-signed.apk" "$apk"
+          }
+          if ! "$apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo "APK signature missing or invalid; signing with the CI release keystore"
+            sign_with_release_keystore
+          fi
+          verify_output="$RUNNER_TEMP/apksigner-verify.txt"
+          "$apksigner" verify --verbose --print-certs "$apk" > "$verify_output"
+          expected_cert_sha256="$(keytool -exportcert -alias "$ANDROID_KEY_ALIAS" -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | awk '{print $1}')"
+          actual_cert_sha256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print $2; exit }' "$verify_output")"
+          if [[ -z "$actual_cert_sha256" || "${actual_cert_sha256,,}" != "${expected_cert_sha256,,}" ]]; then
+            echo "APK signer differs from the CI release keystore; re-signing with the CI release keystore"
+            sign_with_release_keystore
+            "$apksigner" verify --verbose --print-certs "$apk" > "$verify_output"
+            actual_cert_sha256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ { print $2; exit }' "$verify_output")"
+          fi
+          test -n "$actual_cert_sha256"
+          test "${actual_cert_sha256,,}" = "${expected_cert_sha256,,}"
+          "$apksigner" verify --verbose "$apk" >/dev/null
+          echo "APK signature verified against the injected CI release keystore"
           unzip -t "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
           grep -qx 'AndroidManifest.xml' "$RUNNER_TEMP/apk-files.txt"
