@@ -253,8 +253,16 @@ jobs:
           test -n "$sdk_root"
           apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -x "$apksigner"
+          zipalign="$(dirname "$apksigner")/zipalign"
+          test -x "$zipalign"
+          aligned_apk="$RUNNER_TEMP/nkc-release-aligned.apk"
+          rm -f "$aligned_apk"
+          echo "Aligning APK entries to 4 bytes before signing"
+          "$zipalign" -f -p 4 "$apk" "$aligned_apk"
+          mv "$aligned_apk" "$apk"
           sign_with_release_keystore() {
             echo "Signing APK with the injected CI release keystore"
+            rm -f "$RUNNER_TEMP/nkc-release-signed.apk"
             "$apksigner" sign \
               --ks "$ANDROID_KEYSTORE_PATH" \
               --ks-key-alias "$ANDROID_KEY_ALIAS" \
@@ -264,11 +272,11 @@ jobs:
               "$apk"
             mv "$RUNNER_TEMP/nkc-release-signed.apk" "$apk"
           }
+          sign_with_release_keystore
+          echo "Checking APK alignment after signing (zipalign is not run again)"
+          "$zipalign" -c -p 4 "$apk"
           verify_output="$RUNNER_TEMP/apksigner-verify.txt"
-          if ! "$apksigner" verify --verbose "$apk" > "$verify_output" 2>&1; then
-            echo "APK signature missing or invalid; signing with the CI release keystore"
-            sign_with_release_keystore
-          fi
+          "$apksigner" verify --verbose "$apk"
           "$apksigner" verify --verbose --print-certs "$apk" > "$verify_output" 2>&1
           expected_cert_sha256="$(keytool -exportcert -alias "$ANDROID_KEY_ALIAS" -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | awk '{print tolower($1)}')"
           actual_cert_sha256="$(awk '/certificate SHA-256 digest:/ { sub(/^.*digest:[[:space:]]*/, ""); print; exit }' "$verify_output" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
