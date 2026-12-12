@@ -18,6 +18,8 @@ jobs:
   validate-android:
     name: Analyze, test and build Android candidate
     runs-on: ubuntu-latest
+    outputs:
+      apk_sha256: ${{ steps.verify_apk.outputs.sha256 }}
 
     steps:
       - name: Checkout
@@ -235,6 +237,7 @@ jobs:
           echo "artifact_name=NKC-VPN-v${version}" >> "$GITHUB_OUTPUT"
 
       - name: Verify and checksum APK
+        id: verify_apk
         shell: bash
         env:
           APK_FILENAME: ${{ steps.release_version.outputs.apk_filename }}
@@ -290,7 +293,9 @@ jobs:
             echo "APK exceeds the 70 MB release limit"
             exit 1
           }
-          sha256sum "dist/$APK_FILENAME"
+          checksum="$(sha256sum "dist/$APK_FILENAME" | awk '{print $1}')"
+          echo "sha256=$checksum" >> "$GITHUB_OUTPUT"
+          printf 'APK SHA-256: %s\n' "$checksum"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -320,3 +325,37 @@ jobs:
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-v304:
+    name: Publish verified v3.0.4 APK
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/rebuild-v3.0.4-signing' && needs.validate-android.result == 'success'
+    needs: validate-android
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download verified build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: NKC-VPN-v3.0.4
+          path: dist
+
+      - name: Verify downloaded artifact checksum
+        shell: bash
+        env:
+          EXPECTED_SHA256: ${{ needs.validate-android.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          apk='dist/NKC-VPN-v3.0.4.apk'
+          test -s "$apk"
+          expected="$EXPECTED_SHA256"
+          actual="$(sha256sum "$apk" | awk '{print $1}')"
+          test -n "$expected"
+          test "$actual" = "$expected"
+          echo "Downloaded APK matches the checksum from the successful validation job"
+
+      - name: Replace v3.0.4 release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v3.0.4 dist/NKC-VPN-v3.0.4.apk --repo "$GITHUB_REPOSITORY" --clobber
