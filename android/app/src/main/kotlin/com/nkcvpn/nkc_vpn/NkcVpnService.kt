@@ -96,9 +96,6 @@ class NkcVpnService : VpnService() {
             val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val underlyingNetwork = connectivity.activeNetwork
                 ?: throw IllegalStateException("No active underlying network")
-            val physicalInterfaceName = connectivity.getLinkProperties(underlyingNetwork)?.interfaceName
-                ?.takeIf { name -> name.isNotBlank() && name.none { char -> char.isWhitespace() } }
-                ?: throw IllegalStateException("Cannot identify the active network interface")
             val builder = Builder()
                 .setSession("NKC VPN — Xray")
                 .setUnderlyingNetworks(arrayOf(underlyingNetwork))
@@ -130,7 +127,7 @@ class NkcVpnService : VpnService() {
                 LibXray.registerListenerController(dialerController)
                 controllersRegistered = true
             }
-            val xrayJson = buildXrayConfig(profile, initialTunFd, physicalInterfaceName)
+            val xrayJson = buildXrayConfig(profile, initialTunFd)
             val response = invoke("runXray", xrayJson)
             if (!response.optBoolean("success", false)) {
                 val errDetail = response.optString("error", response.optString("message", "unknown")).take(500)
@@ -156,7 +153,7 @@ class NkcVpnService : VpnService() {
         }
     }
 
-    private fun buildXrayConfig(profile: JSONObject, tunFd: Int, physicalInterfaceName: String): String {
+    private fun buildXrayConfig(profile: JSONObject, tunFd: Int): String {
         val host = profile.optString("serverHost").trim()
         val port = profile.optInt("serverPort", 0)
         val uuid = profile.optString("uuid").trim()
@@ -217,9 +214,7 @@ class NkcVpnService : VpnService() {
                         .put("protocol", "tun")
                         .put(
                             "settings",
-                            JSONObject()
-                                .put("mtu", 1420)
-                                .put("autoOutboundsInterface", physicalInterfaceName)
+                            JSONObject().put("mtu", 1420)
                         )
                 )
             )
