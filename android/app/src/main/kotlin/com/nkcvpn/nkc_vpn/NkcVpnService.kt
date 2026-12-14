@@ -207,6 +207,27 @@ class NkcVpnService : VpnService() {
         return JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
             .put(
+                "dns",
+                JSONObject().put(
+                    "servers",
+                    JSONArray().put("1.1.1.1").put("8.8.8.8")
+                )
+            )
+            .put(
+                "routing",
+                JSONObject()
+                    .put("domainStrategy", "AsIs")
+                    .put(
+                        "rules",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("type", "field")
+                                .put("outboundTag", "nkc-proxy")
+                                .put("network", "tcp,udp")
+                        )
+                    )
+            )
+            .put(
                 "inbounds",
                 JSONArray().put(
                     JSONObject()

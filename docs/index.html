@@ -1,195 +1,90 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>NKC VPN — Un VPN rapide, stable et simple</title>
-  <meta name="description" content="NKC VPN : client Android original. Télécharge l’APK, active ton forfait et reste connecté." />
-  <meta property="og:title" content="NKC VPN" />
-  <meta property="og:description" content="Un VPN rapide, stable et simple." />
-  <meta property="og:type" content="website" />
-  <link rel="icon" href="https://github.com/alexchep47-gif/NKC-VPN/raw/main/assets/branding/nkc-vpn-logo-original.png" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NKC VPN — Naviguez en toute simplicité</title>
+  <meta name="description" content="Découvrez NKC VPN, une expérience de navigation rapide et plus sécurisée, avec des forfaits adaptés à vos besoins.">
+  <meta property="og:title" content="NKC VPN">
+  <meta property="og:description" content="Une navigation rapide et plus sereine, avec des forfaits flexibles.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="../assets/branding/nkc-vpn-logo-original.png">
   <style>
     :root {
-      --green: #00A86B;
-      --navy: #0A1F44;
-      --bg: #F5F7FA;
-      --card: #ffffff;
-      --muted: #6B7280;
+      color-scheme: light;
+      --green: #078b5a;
+      --navy: #102445;
+      --soft: #f3f7f6;
+      --muted: #596579;
+      --card: #fff;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      background: var(--soft);
       color: var(--navy);
-      line-height: 1.5;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.6;
     }
-    .wrap {
-      max-width: 720px;
-      margin: 0 auto;
-      padding: 32px 16px 64px;
-    }
-    header {
-      text-align: center;
-      margin-bottom: 32px;
-    }
-    .logo {
-      width: 96px;
-      height: 96px;
-      border-radius: 20px;
-      object-fit: cover;
-      box-shadow: 0 8px 24px rgba(10, 31, 68, 0.12);
-    }
-    h1 {
-      font-size: 2rem;
-      font-weight: 800;
-      margin: 16px 0 8px;
-    }
-    .slogan {
-      color: var(--muted);
-      font-size: 1.05rem;
-      margin: 0;
-    }
-    .card {
-      background: var(--card);
-      border-radius: 16px;
-      padding: 24px;
-      box-shadow: 0 4px 16px rgba(10, 31, 68, 0.06);
-      margin-bottom: 16px;
-    }
-    .btn {
+    main { width: min(760px, calc(100% - 32px)); margin: 0 auto; padding: 44px 0 64px; }
+    header, .actions, footer { text-align: center; }
+    header { margin-bottom: 28px; }
+    .logo { width: 88px; height: 88px; border-radius: 20px; object-fit: cover; }
+    h1 { margin: 14px 0 4px; font-size: clamp(2rem, 7vw, 3rem); line-height: 1.15; }
+    .lead { max-width: 560px; margin: 0 auto; color: var(--muted); font-size: 1.1rem; }
+    .card { margin: 16px 0; padding: 24px; border-radius: 18px; background: var(--card); box-shadow: 0 8px 28px #1024450d; }
+    h2 { margin: 0 0 8px; font-size: 1.25rem; }
+    p { margin: 0; }
+    .muted { color: var(--muted); }
+    .button {
       display: inline-block;
+      margin: 18px 0 8px;
+      padding: 13px 22px;
+      border-radius: 12px;
       background: var(--green);
       color: #fff;
+      font-weight: 750;
       text-decoration: none;
-      font-weight: 700;
-      padding: 14px 24px;
-      border-radius: 12px;
-      font-size: 1rem;
-      border: none;
-      cursor: pointer;
     }
-    .btn:hover { filter: brightness(0.95); }
-    .btn-outline {
-      background: transparent;
-      color: var(--navy);
-      border: 2px solid var(--navy);
-      margin-left: 8px;
-    }
-    .actions { text-align: center; margin-top: 8px; }
-    ul { padding-left: 1.2rem; margin: 12px 0 0; }
-    li { margin: 6px 0; }
-    .muted { color: var(--muted); font-size: 0.9rem; }
-    footer {
-      text-align: center;
-      margin-top: 40px;
-      color: var(--muted);
-      font-size: 0.85rem;
-    }
-    a.link { color: var(--green); font-weight: 600; }
-    .badge {
-      display: inline-block;
-      background: rgba(0, 168, 107, 0.12);
-      color: var(--green);
-      font-size: 0.75rem;
-      font-weight: 700;
-      padding: 4px 10px;
-      border-radius: 999px;
-      margin-bottom: 12px;
-    }
+    .button:hover { filter: brightness(.94); }
+    .version { display: block; color: var(--muted); font-size: .9rem; }
+    footer { margin-top: 34px; color: var(--muted); font-size: .9rem; }
+    @media (max-width: 520px) { main { padding-top: 28px; } .card { padding: 20px; } }
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <main>
     <header>
-      <img
-        class="logo"
-        src="https://github.com/alexchep47-gif/NKC-VPN/raw/main/assets/branding/nkc-vpn-logo-original.png"
-        alt="Logo NKC VPN"
-        width="96"
-        height="96"
-      />
+      <img class="logo" src="../assets/branding/nkc-vpn-logo-original.png" alt="Logo NKC VPN" width="88" height="88">
       <h1>NKC VPN</h1>
-      <p class="slogan">Un VPN rapide, stable et simple.</p>
+      <p class="lead">Profitez d’une navigation rapide et plus sécurisée, avec une expérience simple au quotidien.</p>
     </header>
 
-    <div class="card">
-      <span class="badge">Android 9+</span>
-      <h2 style="margin:0 0 8px;font-size:1.25rem;">Télécharger l’application</h2>
-      <p class="muted" style="margin:0 0 16px;">
-        Dernière version officielle depuis GitHub Releases.
-      </p>
+    <section class="card" aria-labelledby="download-title">
+      <h2 id="download-title">Télécharger l’application</h2>
+      <p class="muted">L’application NKC VPN est disponible pour Android 9 et les versions ultérieures.</p>
       <div class="actions">
-        <a class="btn" id="download" href="https://github.com/alexchep47-gif/NKC-VPN/releases/latest">
-          Télécharger l’APK
-        </a>
-        <a class="btn btn-outline" href="https://github.com/alexchep47-gif/NKC-VPN">
-          Code source
-        </a>
+        <a class="button" href="https://github.com/alexchep47-gif/NKC-VPN/releases/download/v3.0.7/NKC-VPN-v3.0.7.apk" rel="noopener noreferrer">Télécharger NKC VPN</a>
+        <span class="version">Version 3.0.7</span>
       </div>
-      <p class="muted" style="margin-top:16px;text-align:center;">
-        Version affichée : <strong id="ver">…</strong>
-      </p>
-    </div>
+    </section>
 
-    <div class="card">
-      <h2 style="margin:0 0 8px;font-size:1.15rem;">Fonctionnalités</h2>
-      <ul>
-        <li>Connexion VPN + suivi des Go restants</li>
-        <li>Forfaits officiels (TEST, FLASH, SEMAINE, MOIS…)</li>
-        <li>Partage Wi-Fi / HTTP 44355 / SOCKS 10808</li>
-        <li>Parrainage : 5 amis = 1 Go gratuit</li>
-        <li>Mode sombre, notifications, mises à jour OTA</li>
-      </ul>
-    </div>
+    <section class="card">
+      <h2>Des forfaits flexibles</h2>
+      <p class="muted">Choisissez une offre adaptée à votre budget et à votre usage. Consultez le site officiel pour découvrir les formules disponibles.</p>
+    </section>
 
-    <div class="card">
-      <h2 style="margin:0 0 8px;font-size:1.15rem;">Installation</h2>
-      <ol style="margin:0;padding-left:1.2rem;">
-        <li>Télécharge l’APK ci-dessus.</li>
-        <li>Autorise l’installation depuis des sources inconnues.</li>
-        <li>Ouvre le fichier <code>.apk</code> et installe.</li>
-      </ol>
-    </div>
+    <section class="card">
+      <h2>Commencer en quelques étapes</h2>
+      <p class="muted">Téléchargez l’application, choisissez votre forfait et suivez les indications affichées pour vous connecter.</p>
+    </section>
 
-    <div class="card">
-      <h2 style="margin:0 0 8px;font-size:1.15rem;">Support</h2>
-      <p class="muted" style="margin:0;">
-        Chaîne WhatsApp &
-        <a class="link" href="https://whatsapp.com/channel/0029VbEAT2y2Jl88nIN97r3H">Rejoindre</a>
-        · Dépôt
-        <a class="link" href="https://github.com/alexchep47-gif/NKC-VPN">GitHub</a>
-      </p>
-    </div>
+    <section class="card">
+      <h2>Besoin d’aide&nbsp;?</h2>
+      <p class="muted">Retrouvez les informations et l’assistance NKC VPN sur le <a href="https://nkc-vpn.online">site officiel</a>.</p>
+    </section>
 
-    <footer>
-      © 2026 NKC VPN — Tous droits réservés · Développé par NKC Team
-    </footer>
-  </div>
-
-  <script>
-    (async function () {
-      const verEl = document.getElementById('ver');
-      const dl = document.getElementById('download');
-      try {
-        const res = await fetch(
-          'https://api.github.com/repos/alexchep47-gif/NKC-VPN/releases/latest'
-        );
-        if (!res.ok) throw new Error('api');
-        const data = await res.json();
-        verEl.textContent = data.tag_name || data.name || 'latest';
-        const apk = (data.assets || []).find(function (a) {
-          return (a.name || '').toLowerCase().endsWith('.apk');
-        });
-        if (apk && apk.browser_download_url) {
-          dl.href = apk.browser_download_url;
-          dl.textContent = 'Télécharger ' + (apk.name || 'APK');
-        }
-      } catch (e) {
-        verEl.textContent = 'voir Releases';
-      }
-    })();
-  </script>
+    <footer>© 2026 NKC VPN</footer>
+  </main>
 </body>
 </html>
