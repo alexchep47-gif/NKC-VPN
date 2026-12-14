@@ -9,14 +9,17 @@ class VpnService {
   static const MethodChannel _channel = MethodChannel('nkc.vpn/permissions');
 
   VpnState state = VpnState.disconnected;
+  String? errorMessage;
 
   Future<bool> requestPermission() async {
     if (!Platform.isAndroid) return false;
     try {
       return await _channel.invokeMethod<bool>('requestVpnPermission') ?? false;
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      errorMessage = e.message?.isNotEmpty == true ? e.message : e.code;
       return false;
-    } on MissingPluginException {
+    } on MissingPluginException catch (e) {
+      errorMessage = e.message ?? 'VPN permission channel unavailable';
       return false;
     }
   }
@@ -24,9 +27,11 @@ class VpnService {
   Future<bool> connect(Map<String, dynamic> profile) async {
     if (!Platform.isAndroid) return false;
     state = VpnState.connecting;
+    errorMessage = null;
     final permitted = await requestPermission();
     if (!permitted) {
       state = VpnState.error;
+      errorMessage ??= 'VPN permission was not granted';
       return false;
     }
     try {
@@ -39,19 +44,27 @@ class VpnService {
           return true;
         }
         if (nativeState == 'error') {
+          errorMessage = await _channel.invokeMethod<String>('tunnelError');
+          if (errorMessage?.trim().isNotEmpty != true) {
+            errorMessage = 'Xray tunnel failed without native error details';
+          }
           state = VpnState.error;
           return false;
         }
       }
       state = VpnState.error;
+      errorMessage = 'Xray tunnel did not connect before timeout';
       return false;
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      errorMessage = e.message?.isNotEmpty == true ? e.message : e.code;
       state = VpnState.error;
       return false;
-    } on MissingPluginException {
+    } on MissingPluginException catch (e) {
+      errorMessage = e.message ?? 'VPN channel unavailable';
       state = VpnState.error;
       return false;
-    } catch (_) {
+    } catch (e) {
+      errorMessage = e.toString();
       state = VpnState.error;
       return false;
     }
@@ -75,5 +88,6 @@ class VpnService {
       // Local UI state is cleared even if Android already stopped the service.
     }
     state = VpnState.disconnected;
+    errorMessage = null;
   }
 }

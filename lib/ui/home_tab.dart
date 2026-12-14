@@ -34,6 +34,7 @@ class _HomeTabState extends State<HomeTab> {
   String? _apiErrorMessage;
   final VpnService _vpnService = VpnService();
   bool _vpnActionInProgress = false;
+  String? _vpnStatusMessage;
   Timer? _planPoll;
 
   bool get _isUnlimitedPlan {
@@ -132,7 +133,12 @@ class _HomeTabState extends State<HomeTab> {
     if (connected) {
       setState(() => _vpnActionInProgress = true);
       await _vpnService.disconnect();
-      if (mounted) setState(() => connected = false);
+      if (mounted) {
+        setState(() {
+          connected = false;
+          _vpnStatusMessage = null;
+        });
+      }
       BandwidthMonitor.instance.stop();
       await NkcNotifications.instance.showVpnStopped();
       if (mounted) setState(() => _vpnActionInProgress = false);
@@ -152,7 +158,10 @@ class _HomeTabState extends State<HomeTab> {
       return;
     }
 
-    setState(() => _vpnActionInProgress = true);
+    setState(() {
+      _vpnActionInProgress = true;
+      _vpnStatusMessage = null;
+    });
     try {
       final response = await ClientSessionService.instance.profileFor(widget.token);
       final rawProfile = response['profile'];
@@ -160,14 +169,28 @@ class _HomeTabState extends State<HomeTab> {
         throw const NkcApiException(502, 'Profil Xray invalide.');
       }
       final started = await _vpnService.connect(rawProfile);
-      if (!started) throw const NkcApiException(0, 'Le tunnel Xray n’a pas pu démarrer.');
+      if (!started) {
+        final detail = _vpnService.errorMessage;
+        throw NkcApiException(
+          0,
+          detail != null && detail.trim().isNotEmpty
+              ? detail
+              : 'Le tunnel Xray n’a pas pu démarrer.',
+        );
+      }
       if (!mounted) return;
-      setState(() => connected = true);
+      setState(() {
+        connected = true;
+        _vpnStatusMessage = null;
+      });
       BandwidthMonitor.instance.start();
       await NkcNotifications.instance.showVpnStarted();
     } on NkcApiException catch (error) {
       if (mounted) {
-        setState(() => connected = false);
+        setState(() {
+          connected = false;
+          _vpnStatusMessage = error.message;
+        });
         BandwidthMonitor.instance.stop();
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
       }
@@ -277,7 +300,7 @@ class _HomeTabState extends State<HomeTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    connected ? S.connected : S.disconnected,
+                    connected ? S.connected : (_vpnStatusMessage ?? S.disconnected),
                     textAlign: TextAlign.center,
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: titleColor),
                   ),

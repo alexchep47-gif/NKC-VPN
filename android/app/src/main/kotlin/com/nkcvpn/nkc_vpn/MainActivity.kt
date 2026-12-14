@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "tunnelState" -> result.success(NkcVpnService.currentState)
+                    "tunnelError" -> result.success(NkcVpnService.lastErrorDetail)
                     else -> result.notImplemented()
                 }
             }

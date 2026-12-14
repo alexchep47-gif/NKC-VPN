@@ -31,8 +31,8 @@ class NkcVpnService : VpnService() {
 
         @Volatile
         var currentState: String = "disconnected"
-        @Volatile var lastErrorDetail: String = ""
-            private set
+        @Volatile
+        var lastErrorDetail: String? = null
 
         fun start(context: Context, profileJson: String) {
             val intent = Intent(context, NkcVpnService::class.java)
@@ -71,6 +71,7 @@ class NkcVpnService : VpnService() {
                 }
             }
             ACTION_START -> {
+                lastErrorDetail = null
                 if (currentState == "connected" || currentState == "connecting") {
                     return START_NOT_STICKY
                 }
@@ -223,7 +224,13 @@ class NkcVpnService : VpnService() {
             .put("apiVersion", 3)
             .put("method", method)
         if (xrayJson != null) {
-            envelope.put("payload", JSONObject().put("xrayJson", xrayJson))
+            filesDir.mkdirs()
+            envelope.put(
+                "payload",
+                JSONObject()
+                    .put("datDir", filesDir.absolutePath)
+                    .put("xrayJson", xrayJson)
+            )
         }
         return JSONObject(LibXray.invoke(envelope.toString()))
     }
