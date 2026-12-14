@@ -6,13 +6,16 @@ enum VpnState { disconnected, connecting, connected, error }
 
 /// Pont Flutter vers la permission Android et le tunnel libXray natif.
 class VpnService {
+  VpnService({bool? isAndroid}) : _isAndroid = isAndroid ?? Platform.isAndroid;
+
   static const MethodChannel _channel = MethodChannel('nkc.vpn/permissions');
 
+  final bool _isAndroid;
   VpnState state = VpnState.disconnected;
   String? errorMessage;
 
   Future<bool> requestPermission() async {
-    if (!Platform.isAndroid) return false;
+    if (!_isAndroid) return false;
     try {
       return await _channel.invokeMethod<bool>('requestVpnPermission') ?? false;
     } on PlatformException catch (e) {
@@ -25,7 +28,7 @@ class VpnService {
   }
 
   Future<bool> connect(Map<String, dynamic> profile) async {
-    if (!Platform.isAndroid) return false;
+    if (!_isAndroid) return false;
     state = VpnState.connecting;
     errorMessage = null;
     final permitted = await requestPermission();
@@ -71,7 +74,7 @@ class VpnService {
   }
 
   Future<void> disconnect() async {
-    if (!Platform.isAndroid) {
+    if (!_isAndroid) {
       state = VpnState.disconnected;
       return;
     }

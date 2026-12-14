@@ -29,7 +29,7 @@ void main() {
         .defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null));
 
-    final vpn = VpnService();
+    final vpn = VpnService(isAndroid: true);
     expect(await vpn.connect({'host': 'example.invalid'}), isFalse);
     expect(vpn.state, VpnState.error);
     expect(vpn.errorMessage, 'IllegalStateException: libXray rejected: missing datDir');
@@ -50,7 +50,7 @@ void main() {
         .defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null));
 
-    final vpn = VpnService();
+    final vpn = VpnService(isAndroid: true);
     expect(await vpn.connect({'host': 'example.invalid'}), isFalse);
     expect(vpn.state, VpnState.error);
     expect(vpn.errorMessage, 'native start failure');
