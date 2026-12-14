@@ -33,6 +33,7 @@ class NkcVpnService : VpnService() {
         var currentState: String = "disconnected"
         @Volatile
         var lastErrorDetail: String? = null
+        @Volatile private var initialTunFd: Int = -1
 
         fun start(context: Context, profileJson: String) {
             val intent = Intent(context, NkcVpnService::class.java)
@@ -115,17 +116,24 @@ class NkcVpnService : VpnService() {
             tunnel = builder.establish()
                 ?: throw IllegalStateException("Android did not create a TUN descriptor")
 
+            if (initialTunFd == -1) {
+                initialTunFd = tunnel!!.fd
+                Os.setenv("xray.tun.fd", initialTunFd.toString(), true)
+                Os.setenv("XRAY_TUN_FD", initialTunFd.toString(), true)
+            } else if (tunnel!!.fd != initialTunFd) {
+                Os.dup2(tunnel!!.fileDescriptor, initialTunFd)
+            }
+
             Seq.setContext(applicationContext)
             if (!controllersRegistered) {
                 LibXray.registerDialerController(dialerController)
                 LibXray.registerListenerController(dialerController)
                 controllersRegistered = true
             }
-            Os.setenv("xray.tun.fd", tunnel!!.fd.toString(), true)
-            val xrayJson = buildXrayConfig(profile, tunnel!!.fd, physicalInterfaceName)
+            val xrayJson = buildXrayConfig(profile, initialTunFd, physicalInterfaceName)
             val response = invoke("runXray", xrayJson)
             if (!response.optBoolean("success", false)) {
-                val errDetail = response.optString("error", response.optString("message", "unknown")).take(160)
+                val errDetail = response.optString("error", response.optString("message", "unknown")).take(500)
                 throw IllegalStateException("libXray rejected: $errDetail")
             }
             xrayStarted = true
