@@ -20,6 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       apk_sha256: ${{ steps.verify_apk.outputs.sha256 }}
+      release_tag: ${{ steps.release_version.outputs.tag_name }}
+      apk_filename: ${{ steps.release_version.outputs.apk_filename }}
+      artifact_name: ${{ steps.release_version.outputs.artifact_name }}
 
     steps:
       - name: Checkout
@@ -334,8 +337,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  publish-v304:
-    name: Publish verified v3.0.4 APK
+  publish-verified-apk:
+    name: Publish verified APK for pubspec version
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/rebuild-v3.0.4-signing' && needs.validate-android.result == 'success'
     needs: validate-android
     runs-on: ubuntu-latest
@@ -346,16 +349,17 @@ jobs:
       - name: Download verified build artifact
         uses: actions/download-artifact@v4
         with:
-          name: NKC-VPN-v3.0.4
+          name: ${{ needs.validate-android.outputs.artifact_name }}
           path: dist
 
       - name: Verify downloaded artifact checksum
         shell: bash
         env:
           EXPECTED_SHA256: ${{ needs.validate-android.outputs.apk_sha256 }}
+          APK_FILENAME: ${{ needs.validate-android.outputs.apk_filename }}
         run: |
           set -euo pipefail
-          apk='dist/NKC-VPN-v3.0.4.apk'
+          apk="dist/$APK_FILENAME"
           test -s "$apk"
           expected="$EXPECTED_SHA256"
           actual="$(sha256sum "$apk" | awk '{print $1}')"
@@ -363,7 +367,9 @@ jobs:
           test "$actual" = "$expected"
           echo "Downloaded APK matches the checksum from the successful validation job"
 
-      - name: Replace v3.0.4 release asset
+      - name: Replace release asset matching pubspec version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v3.0.4 dist/NKC-VPN-v3.0.4.apk --repo "$GITHUB_REPOSITORY" --clobber
+          RELEASE_TAG: ${{ needs.validate-android.outputs.release_tag }}
+          APK_FILENAME: ${{ needs.validate-android.outputs.apk_filename }}
+        run: gh release upload "$RELEASE_TAG" "dist/$APK_FILENAME" --repo "$GITHUB_REPOSITORY" --clobber
