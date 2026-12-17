@@ -220,6 +220,18 @@ iptables -t mangle -S 2>/dev/null | grep -iE 'mark|connmark' | hide_ips | head -
 echo "--- nftables (marques)"
 nft list ruleset 2>/dev/null | grep -iE 'mark' | hide_ips | head -n 20
 
+section "Noyau et modules de limite de débit"
+echo "noyau en marche : $(uname -r)"
+echo "dossiers de modules : $(find /lib/modules -mindepth 1 -maxdepth 1 -printf '%f ' 2>/dev/null)"
+for module in ifb sch_htb cls_fw act_mirred act_connmark act_ct act_ctinfo nf_conntrack; do
+  if grep -qw "^$module" /proc/modules; then state="chargé"
+  elif modinfo "$module" >/dev/null 2>&1; then state="disponible ($(modinfo -F vermagic "$module" 2>/dev/null | awk '{print $1}'))"
+  else state="absent"; fi
+  echo "$module : $state"
+done
+echo "--- messages du noyau sur ces modules"
+dmesg 2>/dev/null | grep -iE 'connmark|act_ct|module|symbol' | tail -n 10 | hide_ips
+
 section "Compteurs de trafic Xray par compte"
 if [[ -r "$api_env" ]]; then
   stats="$("$bin" api statsquery --server 127.0.0.1:62789 -pattern 'user>>>' 2>/dev/null || true)"
