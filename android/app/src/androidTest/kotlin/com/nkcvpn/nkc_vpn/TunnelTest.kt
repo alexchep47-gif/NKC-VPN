@@ -64,6 +64,7 @@ class TunnelTest {
             assertTrue("The VPN is not the active network", vpnIsActive())
             // Another application (the shell) must reach the Internet too, DNS included.
             Log.i("TestRunner", "attempt $attempt: fetching from another app")
+            probeNetwork(attempt)
             val status = fetchFromAnotherApp("connectivitycheck.gstatic.com")
             assertTrue("attempt $attempt: another app got '$status'", status.startsWith("HTTP/") && " 204" in status)
             Log.i("TestRunner", "attempt $attempt: stopping the tunnel")
@@ -111,6 +112,22 @@ class TunnelTest {
         Log.i("TestRunner", "another app saw: ${out.trim()} ${err.trim()}".take(300))
         if (out.isBlank()) diagnose(host)
         return out.trim()
+    }
+
+    /** Times, as the shell user sees them, a TCP connection to an address and a DNS lookup. */
+    private fun probeNetwork(attempt: Int) {
+        val (out, err) = shellScript(
+            """
+            echo "t0 ${'$'}(date +%T.%N)"
+            echo "ip: ${'$'}(printf 'GET / HTTP/1.0\r\nHost: 1.1.1.1\r\n\r\n' | timeout 10 nc 1.1.1.1 80 | head -n 1) at ${'$'}(date +%T.%N)"
+            echo "dns: ${'$'}(timeout 10 ping -c 1 -W 5 connectivitycheck.gstatic.com 2>&1 | head -n 1) at ${'$'}(date +%T.%N)"
+            ip link 2>&1 | grep -E 'tun' | head -n 5
+            dumpsys connectivity | grep -iE 'Active default network|VPN' | head -n 12
+            """.trimIndent(),
+            seconds = 40,
+        )
+        (out + "\n" + err).lines().filter { it.isNotBlank() }
+            .forEach { Log.i("TestRunner", "attempt $attempt probe: ${it.take(300)}") }
     }
 
     /** Tells a DNS failure from a routing failure, and a lasting one from a slow start. */

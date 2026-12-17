@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -150,7 +151,12 @@ class NkcVpnService : VpnService() {
             Log.i(TAG, "step: TUN established")
             val started = invoke(
                 "runXray",
-                JSONObject().put("xrayJson", XrayConfig.tunnel(profile, serverAddress, descriptor.fd))
+                JSONObject().put("xrayJson", XrayConfig.tunnel(
+                        profile,
+                        serverAddress,
+                        descriptor.fd,
+                        verbose = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+                    ))
             )
             if (!started.optBoolean("success", false)) {
                 throw TunnelException("Le moteur VPN a refusé la configuration : ${errorOf(started)}")

@@ -24,11 +24,12 @@ internal object XrayConfig {
      * variables set with android.system.Os.setenv: Xray would then fall back to
      * descriptor 0 and "run" without reading a single packet of the phone.
      */
-    fun tunnel(profile: JSONObject, serverAddress: String, tunFd: Int): String {
+    fun tunnel(profile: JSONObject, serverAddress: String, tunFd: Int, verbose: Boolean = false): String {
         require(tunFd > 0) { "Descripteur TUN invalide" }
         return JSONObject()
             .put("env", JSONObject().put("xray.tun.fd", tunFd.toString()))
-            .put("log", JSONObject().put("loglevel", "warning"))
+            // Debug builds only: Xray's info log names hosts, never the account.
+            .put("log", JSONObject().put("loglevel", if (verbose) "info" else "warning"))
             .put(
                 "inbounds",
                 JSONArray().put(

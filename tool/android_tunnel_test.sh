@@ -19,7 +19,7 @@ finish() {
     tail -n 200 "$work/logcat.txt" || true
   else
     echo "----- Steps seen on the phone -----"
-    grep -E 'NkcVpnService|TestRunner.*(attempt|another app|diagnosis)' "$work/logcat.txt" || true
+    grep -iE 'NkcVpnService|TestRunner.*(attempt|another app|diagnosis)|dns' "$work/logcat.txt" || true
   fi
   kill "$logcat" 2>/dev/null || true
   kill "$server" 2>/dev/null || true
