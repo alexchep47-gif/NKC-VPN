@@ -232,6 +232,68 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertNotIn(email, self.xray.users)
         self.assertIn(mark, self.shaper.removed)
 
+    def _exhaust(self, client_headers):
+        with connect_database(self.settings.database_path) as connection:
+            row = connection.execute("SELECT * FROM tokens").fetchone()
+        prefix = f"user>>>{row['xray_email']}>>>traffic>>>"
+        self.xray.counters = {prefix + "uplink": 6000, prefix + "downlink": 6000}
+        _sync_usage(self.settings, self.settings.database_path, self.xray, self.shaper)
+        return row
+
+    def test_throttle_policy_keeps_the_account_connected_at_low_speed(self):
+        client_headers = self.create_client_session()
+        self.activate(quota_gb=0.00001, rate=10)
+        token_id = self.client.get("/admin/tokens", headers=self.admin_headers).json()["items"][0]["id"]
+        chosen = self.client.put(
+            f"/admin/tokens/{token_id}/quota-policy", headers=self.admin_headers, json={"quotaPolicy": "throttle"}
+        )
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        self.assertEqual(chosen.json()["token"]["quotaPolicy"], "throttle")
+        self.assertEqual(self.client.post("/v1/profile", headers=client_headers).status_code, 200)
+        row = self._exhaust(client_headers)
+        mark, email = row["xray_mark"], row["xray_email"]
+        entitlement = self.client.get("/v1/me", headers=client_headers).json()["entitlement"]
+        self.assertEqual(entitlement["status"], "throttled")
+        self.assertTrue(entitlement["ok"])
+        self.assertEqual(entitlement["remainingGb"], 0)
+        self.assertEqual(entitlement["currentMbps"], 1.0)
+        # Still in Xray, now limited to 1 Mbit/s instead of 10.
+        self.assertIn(email, self.xray.users)
+        self.assertEqual(self.shaper.rates[mark], 1.0)
+        reconnect = self.client.post("/v1/profile", headers=client_headers)
+        self.assertEqual(reconnect.status_code, 200, reconnect.text)
+        self.assertEqual(self.shaper.rates[mark], 1.0)
+        # A restart of the API must not give the full speed back.
+        self.shaper.rates.clear()
+        _reapply_shaping(self.settings, self.settings.database_path, self.shaper)
+        self.assertEqual(self.shaper.rates[mark], 1.0)
+        # Changing the plan's speed keeps the slow-down while the quota is used up.
+        self.client.put(f"/admin/tokens/{token_id}/bandwidth", headers=self.admin_headers, json={"bandwidthMbps": 20})
+        self.assertEqual(self.shaper.rates[mark], 1.0)
+        # Back to "cut off": the account leaves Xray at once.
+        cut = self.client.put(
+            f"/admin/tokens/{token_id}/quota-policy", headers=self.admin_headers, json={"quotaPolicy": "suspend"}
+        )
+        self.assertEqual(cut.json()["token"]["status"], "quota_exhausted")
+        self.assertNotIn(email, self.xray.users)
+        self.assertEqual(self.client.post("/v1/profile", headers=client_headers).status_code, 403)
+        # Renewal restores the plan's own speed.
+        self.activate(quota_gb=5, rate=20)
+        self.assertEqual(self.client.post("/v1/profile", headers=client_headers).status_code, 200)
+        self.assertEqual(self.shaper.rates[mark], 20)
+
+    def test_quota_policy_is_validated_and_admin_only(self):
+        self.create_client_session()
+        self.activate(quota_gb=1, rate=10)
+        token_id = self.client.get("/admin/tokens", headers=self.admin_headers).json()["items"][0]["id"]
+        self.assertEqual(self.client.get("/admin/tokens", headers=self.admin_headers).json()["items"][0]["quotaPolicy"], "suspend")
+        self.assertEqual(self.client.put(f"/admin/tokens/{token_id}/quota-policy", headers=self.admin_headers,
+                                         json={"quotaPolicy": "free"}).status_code, 400)
+        self.assertEqual(self.client.put(f"/admin/tokens/{token_id}/quota-policy",
+                                         json={"quotaPolicy": "throttle"}).status_code, 401)
+        self.assertEqual(self.client.put("/admin/tokens/9999/quota-policy", headers=self.admin_headers,
+                                         json={"quotaPolicy": "throttle"}).status_code, 404)
+
     def test_profile_provisions_in_dependency_order_and_rolls_back_in_reverse(self):
         headers = self.create_client_session()
         self.activate(quota_gb=2, rate=10)

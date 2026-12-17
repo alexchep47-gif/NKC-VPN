@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'network_status.dart';
+
 enum VpnState { disconnected, connecting, connected, error }
 
 /// Pont Flutter vers la permission Android et le tunnel libXray natif.
@@ -92,14 +94,16 @@ class VpnService extends ChangeNotifier {
         }
         if (nativeState == 'error') {
           final detail = await _channel.invokeMethod<String>('tunnelError');
-          return _fail(detail?.trim().isNotEmpty == true
-              ? detail
-              : 'Xray tunnel failed without native error details');
+          return _fail(await _networkExplanation() ??
+              (detail?.trim().isNotEmpty == true
+                  ? detail
+                  : 'Xray tunnel failed without native error details'));
         }
         if (nativeState == 'disconnected') return _fail('Connexion annulée.');
       }
       await _channel.invokeMethod<bool>('stopTunnel');
-      return _fail('Le serveur VPN met trop de temps à répondre. Réessaie.');
+      return _fail(await _networkExplanation() ??
+          'Le serveur VPN met trop de temps à répondre. Réessaie.');
     } on PlatformException catch (e) {
       return _fail(e.message?.isNotEmpty == true ? e.message : e.code);
     } on MissingPluginException catch (e) {
@@ -110,6 +114,10 @@ class VpnService extends ChangeNotifier {
       _busy = false;
     }
   }
+
+  /// Après un échec : si le téléphone n’a pas Internet, c’est la vraie cause.
+  Future<String?> _networkExplanation() async =>
+      NetworkStatus.explain(await NetworkStatus.check());
 
   Future<void> disconnect() async {
     if (_isAndroid) {

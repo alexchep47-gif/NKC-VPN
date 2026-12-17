@@ -157,4 +157,11 @@ class S {
     if (!isEn) v = v.replaceAll('.', ',');
     return '$v $dataUnit';
   }
+
+  /// Débit en Mb/s : « 1 Mb/s », « 0,5 Mb/s ».
+  static String formatMbps(double mbps) {
+    var v = mbps.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
+    if (!isEn) v = v.replaceAll('.', ',');
+    return '$v Mb/s';
+  }
 }

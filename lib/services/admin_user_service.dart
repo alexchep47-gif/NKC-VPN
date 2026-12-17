@@ -14,6 +14,7 @@ class AdminUserRecord {
     this.bandwidthMbps,
     this.expiresAt,
     this.activatedByAdmin = false,
+    this.quotaPolicy = 'suspend',
   });
 
   final int id;
@@ -27,9 +28,13 @@ class AdminUserRecord {
   final double? bandwidthMbps;
   final DateTime? expiresAt;
   final bool activatedByAdmin;
+  /// `suspend` : coupé quand les données sont épuisées ; `throttle` : ralenti.
+  final String quotaPolicy;
 
   bool get revoked => status == 'revoked';
-  bool get isActive => status == 'active';
+  bool get isActive => status == 'active' || status == 'throttled';
+  bool get throttled => status == 'throttled';
+  bool get slowsDownAfterQuota => quotaPolicy == 'throttle';
 
   factory AdminUserRecord.fromApi(Map<String, dynamic> json) {
     return AdminUserRecord(
@@ -43,6 +48,7 @@ class AdminUserRecord {
       bandwidthMbps: (json['bandwidthMbps'] as num?)?.toDouble(),
       expiresAt: DateTime.tryParse(json['expiresAt'] as String? ?? ''),
       activatedByAdmin: json['activatedByAdmin'] as bool? ?? false,
+      quotaPolicy: json['quotaPolicy'] as String? ?? 'suspend',
     );
   }
 }
@@ -119,6 +125,19 @@ class AdminUserService {
     await NkcApiClient.instance.put(
       '/admin/tokens/$tokenId/bandwidth',
       body: {'bandwidthMbps': bandwidthMbps},
+      bearer: bearer,
+    );
+    await load();
+    return true;
+  }
+
+  /// [policy] : `suspend` (couper) ou `throttle` (ralentir) quand les données sont épuisées.
+  Future<bool> setQuotaPolicy(int tokenId, String policy) async {
+    final bearer = AdminStatsService.instance.accessToken;
+    if (bearer == null) return false;
+    await NkcApiClient.instance.put(
+      '/admin/tokens/$tokenId/quota-policy',
+      body: {'quotaPolicy': policy},
       bearer: bearer,
     );
     await load();

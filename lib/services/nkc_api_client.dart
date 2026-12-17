@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config/app_config.dart';
+import 'network_status.dart';
 
 class NkcApiException implements Exception {
   const NkcApiException(this.statusCode, this.message);
@@ -18,14 +20,19 @@ class NkcApiException implements Exception {
 }
 
 class NkcApiClient {
-  NkcApiClient({String? baseUrl, http.Client? client})
-      : baseUrl = (baseUrl ?? const AppConfig().apiBaseUrl).trim(),
-        _client = client ?? http.Client();
+  NkcApiClient({
+    String? baseUrl,
+    http.Client? client,
+    Future<NetworkReach> Function()? networkProbe,
+  })  : baseUrl = (baseUrl ?? const AppConfig().apiBaseUrl).trim(),
+        _client = client ?? http.Client(),
+        _networkProbe = networkProbe ?? NetworkStatus.check;
 
   static final NkcApiClient instance = NkcApiClient();
 
   final String baseUrl;
   final http.Client _client;
+  final Future<NetworkReach> Function() _networkProbe;
 
   Uri _uri(String path) {
     final parsed = Uri.tryParse(baseUrl);
@@ -79,7 +86,12 @@ class NkcApiClient {
     } on NkcApiException {
       rethrow;
     } catch (_) {
-      throw const NkcApiException(0, 'Serveur indisponible. Vérifie Internet et réessaie.');
+      // Sans forfait ni Wi-Fi, le serveur n’est pas en cause : le dire clairement.
+      final reach = await _networkProbe();
+      throw NkcApiException(
+        0,
+        NetworkStatus.explain(reach) ?? 'Serveur indisponible. Vérifie Internet et réessaie.',
+      );
     }
 
     Map<String, dynamic> decoded = const {};
@@ -107,6 +119,19 @@ class ClientSessionService {
   static final ClientSessionService instance = ClientSessionService._();
 
   static const _deviceKey = 'nkc_device_id';
+  static const MethodChannel _platform = MethodChannel('nkc.vpn/permissions');
+
+  /// ANDROID_ID : le même après une réinstallation sur ce téléphone, différent
+  /// sur un autre. Le jeton reste donc lié au téléphone, pas à l’installation.
+  static Future<String?> _hardwareDeviceId() async {
+    try {
+      final id = await _platform.invokeMethod<String>('deviceId');
+      if (id == null || id.length < 8) return null;
+      return 'android-$id';
+    } catch (_) {
+      return null;
+    }
+  }
   NkcApiClient _api = NkcApiClient.instance;
   String? _accessToken;
   Map<String, dynamic>? _entitlement;
@@ -123,9 +148,10 @@ class ClientSessionService {
 
   Future<Map<String, dynamic>> open(String token) async {
     final prefs = await SharedPreferences.getInstance();
+    // Un identifiant déjà enregistré est gardé : le compte y est déjà lié.
     var deviceId = prefs.getString(_deviceKey);
     if (deviceId == null || deviceId.length < 16) {
-      deviceId = const Uuid().v4();
+      deviceId = await _hardwareDeviceId() ?? const Uuid().v4();
       await prefs.setString(_deviceKey, deviceId);
     }
     final response = await _api.post(

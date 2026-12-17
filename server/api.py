@@ -34,6 +34,11 @@ TOKEN_PATTERN = re.compile(r"^NKC(?:-[A-Z0-9]{4}){6}$")
 BANDWIDTH_CHOICES = {1, 2, 5, 10, 20, 50, 100}
 BYTES_PER_GB = 1_000_000_000
 UNLIMITED_GB = 9999.0
+# What happens when a plan's data is used up: cut the account off, or keep it
+# connected at THROTTLE_MBPS until the admin renews the plan.
+QUOTA_POLICIES = ("suspend", "throttle")
+THROTTLE_MBPS = 1.0
+SERVED_STATUSES = frozenset({"active", "throttled"})
 LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
 # Large on purpose: mobile operators put many customers behind one address.
@@ -337,6 +342,8 @@ def initialize_database(path: Path) -> None:
         if "referral_code" not in columns:
             connection.execute("ALTER TABLE tokens ADD COLUMN referral_code TEXT")
             connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_referral_code ON tokens(referral_code)")
+        if "quota_policy" not in columns:
+            connection.execute("ALTER TABLE tokens ADD COLUMN quota_policy TEXT NOT NULL DEFAULT 'suspend'")
         _migrate_referrals(connection)
         connection.execute(
             "INSERT OR IGNORE INTO app_settings(setting_key, setting_value) VALUES('quota_sync_seconds', ?)",
@@ -384,6 +391,11 @@ class AdminPlanRequest(BaseModel):
 class AdminBandwidthRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     bandwidth_mbps: float = Field(alias="bandwidthMbps", gt=0, le=100)
+
+
+class AdminQuotaPolicyRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    quota_policy: str = Field(alias="quotaPolicy")
 
 
 class AdminSettingsRequest(BaseModel):
@@ -445,9 +457,29 @@ def _status(row: sqlite3.Row, now: datetime | None = None) -> str:
         return "inactive"
     if current >= expires.astimezone(timezone.utc):
         return "expired"
+    if row["status"] != "active":
+        return "inactive"
     if row["total_gb"] < 500 and row["used_gb"] >= row["total_gb"]:
-        return "quota_exhausted"
-    return "active" if row["status"] == "active" else "inactive"
+        return "throttled" if _quota_policy(row) == "throttle" else "quota_exhausted"
+    return "active"
+
+
+def _quota_policy(row: sqlite3.Row) -> str:
+    value = row["quota_policy"] if "quota_policy" in row.keys() else None
+    return value if value in QUOTA_POLICIES else "suspend"
+
+
+def _served(row: sqlite3.Row) -> bool:
+    """Whether the account may use the VPN: active, or slowed down after its quota."""
+    return _status(row) in SERVED_STATUSES
+
+
+def _rate(row: sqlite3.Row) -> float:
+    """The speed limit to enforce now, in Mbit/s."""
+    plan = float(row["bandwidth_mbps"] or 0)
+    if _status(row) == "throttled":
+        return min(plan, THROTTLE_MBPS) if plan > 0 else THROTTLE_MBPS
+    return plan
 
 
 def _entitlement(row: sqlite3.Row) -> dict[str, Any]:
@@ -456,7 +488,7 @@ def _entitlement(row: sqlite3.Row) -> dict[str, Any]:
     used = float(row["used_gb"] or 0)
     unlimited = total >= 500
     return {
-        "ok": status == "active",
+        "ok": status in SERVED_STATUSES,
         "status": status,
         "tokenFingerprint": row["token_fingerprint"],
         "planName": row["plan_name"] or None,
@@ -465,6 +497,9 @@ def _entitlement(row: sqlite3.Row) -> dict[str, Any]:
         "remainingGb": UNLIMITED_GB if unlimited and status == "active" else max(total - used, 0.0),
         "unlimited": unlimited,
         "bandwidthMbps": row["bandwidth_mbps"],
+        "currentMbps": _rate(row) if status in SERVED_STATUSES else None,
+        "quotaPolicy": _quota_policy(row),
+        "throttleMbps": THROTTLE_MBPS,
         "expiresAt": row["expires_at"],
         "referralCode": row["referral_code"] if "referral_code" in row.keys() else None,
     }
@@ -590,7 +625,7 @@ def _provision(row: sqlite3.Row, settings: Settings, xray: Any, shaper: Any) -> 
         if shaper is not None:
             xray.add_outbound(outbound_tag, mark)
             xray.add_routing_rule(rule_tag, email, outbound_tag)
-        limited = _apply_shaping(settings, shaper, mark, float(row["bandwidth_mbps"] or 0))
+        limited = _apply_shaping(settings, shaper, mark, _rate(row))
         xray.add_user(str(row["xray_uuid"]), email)
     except Exception:
         try:
@@ -660,6 +695,7 @@ def _sync_usage(settings: Settings, database: Path, xray: Any, shaper: Any) -> N
         _LOG.warning("Xray counters unavailable (%s)", type(exc).__name__)
     to_disable: list[sqlite3.Row] = []
     to_keep: list[sqlite3.Row] = []
+    to_slow: list[sqlite3.Row] = []
     now = datetime.now(timezone.utc).isoformat()
     with connect_database(database) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -692,7 +728,16 @@ def _sync_usage(settings: Settings, database: Path, xray: Any, shaper: Any) -> N
             updated = connection.execute(
                 "SELECT * FROM tokens WHERE id=?", (row["id"],)
             ).fetchone()
-            (to_keep if _status(updated) == "active" else to_disable).append(updated)
+            (to_keep if _served(updated) else to_disable).append(updated)
+            if _served(updated) and _rate(updated) != _rate(row):
+                to_slow.append(updated)
+    for row in to_slow:
+        # The quota just ran out on a "slow down" plan: same tunnel, lower speed.
+        with _PROVISION_LOCK:
+            try:
+                _apply_shaping(settings, shaper, int(row["xray_mark"]), _rate(row))
+            except Exception as exc:
+                _LOG.error("Slow-down after quota not applied (%s)", type(exc).__name__)
     for row in to_disable:
         with _PROVISION_LOCK:
             removed = _deprovision(row, xray, shaper)
@@ -712,10 +757,10 @@ def _reapply_shaping(settings: Settings, database: Path, shaper: Any) -> None:
         ).fetchall()
     applied = 0
     for row in rows:
-        if _status(row) != "active" or not row["xray_mark"]:
+        if not _served(row) or not row["xray_mark"]:
             continue
         with _PROVISION_LOCK:
-            if _apply_shaping(settings, shaper, int(row["xray_mark"]), float(row["bandwidth_mbps"] or 0)):
+            if _apply_shaping(settings, shaper, int(row["xray_mark"]), _rate(row)):
                 applied += 1
     _LOG.info("Speed limit set for %d account(s)", applied)
 
@@ -866,7 +911,7 @@ def create_app(
                 if row is None or row["token_fingerprint"] != fingerprint:
                     raise HTTPException(status_code=500, detail="Token généré non retrouvé après insertion")
             elif row["device_digest"] and not hmac.compare_digest(row["device_digest"], device):
-                raise HTTPException(status_code=409, detail="Ce compte est déjà associé à un autre appareil")
+                raise HTTPException(status_code=409, detail="Ce compte est déjà lié à un autre téléphone. Demande à l’administrateur de le libérer.")
             elif not row["device_digest"]:
                 connection.execute(
                     "UPDATE tokens SET device_digest=?, device_bound_at=? WHERE token_digest=?",
@@ -965,7 +1010,7 @@ def create_app(
     def client_profile(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         digest, _, row = _client_identity(current, current.database_path, authorization)
         entitlement = _entitlement(row)
-        if entitlement["status"] != "active":
+        if entitlement["status"] not in SERVED_STATUSES:
             raise HTTPException(status_code=403, detail={"message": "Forfait inactif", "entitlement": entitlement})
         try:
             current.validate_profile()
@@ -979,7 +1024,7 @@ def create_app(
             locked = connection.execute(
                 "SELECT * FROM tokens WHERE token_digest=?", (digest,)
             ).fetchone()
-            if _status(locked) != "active":
+            if not _served(locked):
                 raise HTTPException(status_code=403, detail="Forfait inactif")
             if not locked["xray_uuid"]:
                 connection.execute(
@@ -995,9 +1040,7 @@ def create_app(
             with _PROVISION_LOCK:
                 # The database may say "active" while a restarted Xray forgot the account.
                 if locked["xray_active"] and locked["xray_email"] in xray_controller.list_users():
-                    limited = _apply_shaping(
-                        current, traffic_shaper, mark, float(locked["bandwidth_mbps"] or 0)
-                    )
+                    limited = _apply_shaping(current, traffic_shaper, mark, _rate(locked))
                 else:
                     limited = _provision(locked, current, xray_controller, traffic_shaper)
                 with connect_database(current.database_path) as connection:
@@ -1207,13 +1250,45 @@ def create_app(
             _audit(connection, admin, "bandwidth", row["token_fingerprint"])
             saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
         applied = False
-        if saved["xray_active"] and saved["xray_mark"] and _status(saved) == "active":
+        if saved["xray_active"] and saved["xray_mark"] and _served(saved):
             with _PROVISION_LOCK:
                 try:
-                    applied = _apply_shaping(current, traffic_shaper, int(saved["xray_mark"]), float(body.bandwidth_mbps))
+                    applied = _apply_shaping(current, traffic_shaper, int(saved["xray_mark"]), _rate(saved))
                 except Exception:
                     raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
         return {"ok": True, "applied": applied, "token": _entitlement(saved)}
+
+    @app.put("/admin/tokens/{token_id}/quota-policy")
+    def admin_set_quota_policy(
+        token_id: int, body: AdminQuotaPolicyRequest, authorization: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        """Choose what happens when the data runs out: cut off, or slow down to THROTTLE_MBPS."""
+        admin = _admin_identity(current, authorization)
+        if body.quota_policy not in QUOTA_POLICIES:
+            raise HTTPException(status_code=400, detail="Politique de quota invalide")
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Token administrateur introuvable")
+            connection.execute("UPDATE tokens SET quota_policy=? WHERE id=?", (body.quota_policy, token_id))
+            _audit(connection, admin, f"quota_policy_{body.quota_policy}", row["token_fingerprint"])
+            saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+        if saved["xray_active"] and saved["xray_mark"]:
+            if _served(saved):
+                with _PROVISION_LOCK:
+                    try:
+                        _apply_shaping(current, traffic_shaper, int(saved["xray_mark"]), _rate(saved))
+                    except Exception:
+                        raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
+            elif xray_controller is not None:
+                # Quota already used up and the plan now says "cut off".
+                with _PROVISION_LOCK:
+                    removed = _deprovision(saved, xray_controller, traffic_shaper)
+                if removed:
+                    with connect_database(current.database_path) as connection:
+                        connection.execute("UPDATE tokens SET xray_active=0 WHERE id=?", (token_id,))
+        return {"ok": True, "token": _entitlement(saved)}
 
     def change_token_status(token_id: int, admin: str, revoke: bool) -> dict[str, Any]:
         if revoke and xray_controller is not None:
@@ -1300,7 +1375,7 @@ def create_app(
         for row in all_tokens:
             status = _status(row)
             token_counts[status] = token_counts.get(status, 0) + 1
-        active = token_counts.get("active", 0)
+        active = token_counts.get("active", 0) + token_counts.get("throttled", 0)
         return {
             "ok": True,
             "activeUsers": active,

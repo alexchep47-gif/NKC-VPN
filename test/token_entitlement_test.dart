@@ -41,6 +41,13 @@ void main() {
     }
   });
 
+  test('a slowed-down account is still connected', () {
+    final entitlement = TokenEntitlement.fromApi('token', {'status': 'throttled'});
+    expect(entitlement.status, TokenStatus.throttled);
+    expect(entitlement.isActive, isTrue);
+    expect(TokenEntitlement.fromApi('token', {'status': 'quota_exhausted'}).isActive, isFalse);
+  });
+
   test('defaults missing and unknown API fields safely', () {
     final entitlement = TokenEntitlement.fromApi('token', {
       'status': 'future_status',

@@ -1,5 +1,7 @@
 enum TokenStatus {
   active,
+  /// Données épuisées : toujours connecté, à vitesse réduite.
+  throttled,
   expired,
   invalid,
   quotaExhausted,
@@ -33,7 +35,7 @@ class TokenEntitlement {
   final bool unlimited;
   final String? tokenFingerprint;
 
-  bool get isActive => status == TokenStatus.active;
+  bool get isActive => status == TokenStatus.active || status == TokenStatus.throttled;
 
   factory TokenEntitlement.fromApi(
     String token,
@@ -42,6 +44,7 @@ class TokenEntitlement {
     final statusName = json['status'] as String? ?? 'invalid';
     final status = switch (statusName) {
       'active' => TokenStatus.active,
+      'throttled' => TokenStatus.throttled,
       'expired' => TokenStatus.expired,
       'quota_exhausted' => TokenStatus.quotaExhausted,
       'unactivated' => TokenStatus.unactivated,

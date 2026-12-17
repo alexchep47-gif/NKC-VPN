@@ -22,4 +22,12 @@ void main() {
     expect(S.formatGb(4.98), '4.98 GB');
     expect(S.formatGb(0.5), '512 MB');
   });
+
+  test('débit réduit affiché sans zéro inutile', () {
+    SettingsStore.instance.language = 'fr';
+    expect(S.formatMbps(1), '1 Mb/s');
+    expect(S.formatMbps(0.5), '0,5 Mb/s');
+    SettingsStore.instance.language = 'en';
+    expect(S.formatMbps(0.5), '0.5 Mb/s');
+  });
 }

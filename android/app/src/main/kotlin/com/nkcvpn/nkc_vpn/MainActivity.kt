@@ -3,6 +3,8 @@ package com.nkcvpn.nkc_vpn
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Process
@@ -34,6 +36,8 @@ class MainActivity : FlutterActivity() {
                     }
                     "tunnelState" -> result.success(NkcVpnService.currentState)
                     "tunnelError" -> result.success(NkcVpnService.lastErrorDetail)
+                    "networkState" -> result.success(networkState())
+                    "deviceId" -> result.success(androidId())
                     // The tunnel's sockets belong to this app, so its counters are the tunnel's.
                     "trafficBytes" -> result.success(
                         listOf(
@@ -51,6 +55,32 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * Internet access of the phone's own networks, the VPN left aside:
+     * "online" (validated by Android), "no_internet" (a network without Internet,
+     * e.g. mobile data with no plan left), or "offline" (no Wi-Fi, no mobile data).
+     */
+    private fun networkState(): String {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return "unknown"
+        var connected = false
+        @Suppress("DEPRECATION")
+        for (network in manager.allNetworks) {
+            val capabilities = manager.getNetworkCapabilities(network) ?: continue
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            connected = true
+            if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return "online"
+        }
+        return if (connected) "no_internet" else "offline"
+    }
+
+    /** Stable for this app on this phone across reinstalls; different on another phone. */
+    private fun androidId(): String? {
+        val id = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+        // Old emulators all share this value: it identifies nothing.
+        return if (id.isNullOrBlank() || id == "9774d56d682e549c") null else id
     }
 
     /** The hotspot screen has no public action on every phone: fall back to network settings. */

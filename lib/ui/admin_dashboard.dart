@@ -434,6 +434,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                               ? S.revoked
                               : (u.isActive
                                   ? '${u.planName ?? S.planLabel} · $bw'
+                                      '${u.throttled ? (S.isEn ? ' · slowed (data used up)' : ' · ralenti (données épuisées)') : ''}'
+                                      '${u.slowsDownAfterQuota ? (S.isEn ? ' · slows down at quota' : ' · ralentit au quota') : ''}'
                                   : (u.planName ?? S.noPlanShort)),
                           style: TextStyle(
                             color: u.revoked
@@ -462,6 +464,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                             if (v == 'bandwidth') {
                               await _setBandwidthDialog(u);
                             }
+                            if (v == 'quota-policy') {
+                              await _setQuotaPolicyDialog(u);
+                            }
                           },
                           itemBuilder: (_) => [
                             PopupMenuItem(
@@ -472,6 +477,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                               PopupMenuItem(
                                 value: 'bandwidth',
                                 child: Text(S.isEn ? 'Change speed limit' : 'Changer le débit'),
+                              ),
+                            if (!u.revoked)
+                              PopupMenuItem(
+                                value: 'quota-policy',
+                                child: Text(S.isEn ? 'When data runs out…' : 'Quand les données sont épuisées…'),
                               ),
                             if (!u.revoked)
                               PopupMenuItem(
@@ -548,6 +558,66 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         content: Text(S.isEn
             ? 'Speed limit set to ${chosen.toStringAsFixed(0)} Mb/s'
             : 'Débit fixé à ${chosen.toStringAsFixed(0)} Mb/s'),
+      ));
+    } on NkcApiException catch (error) {
+      _showAdminError(error.message);
+    }
+  }
+
+  Future<void> _setQuotaPolicyDialog(AdminUserRecord user) async {
+    var chosen = user.quotaPolicy == 'throttle' ? 'throttle' : 'suspend';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text(S.isEn ? 'When data runs out' : 'Quand les données sont épuisées'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(user.token, style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: chosen,
+                items: [
+                  DropdownMenuItem(
+                    value: 'suspend',
+                    child: Text(S.isEn ? 'Cut the connection' : 'Couper la connexion'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'throttle',
+                    child: Text(S.isEn ? 'Slow down to 1 Mb/s' : 'Ralentir à 1 Mb/s'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setLocal(() => chosen = v);
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(
+                S.isEn
+                    ? 'Applies at once. Renewing the plan gives back its full speed.'
+                    : 'Appliqué tout de suite. Le renouvellement du forfait rend la vitesse normale.',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(S.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(S.isEn ? 'Apply' : 'Appliquer')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await AdminUserService.instance.setQuotaPolicy(user.id, chosen);
+      await _loadUsers();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(chosen == 'throttle'
+            ? (S.isEn ? 'This account will slow down when its data runs out' : 'Ce compte sera ralenti quand ses données seront épuisées')
+            : (S.isEn ? 'This account will be cut off when its data runs out' : 'Ce compte sera coupé quand ses données seront épuisées')),
       ));
     } on NkcApiException catch (error) {
       _showAdminError(error.message);

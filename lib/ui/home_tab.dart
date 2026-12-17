@@ -24,6 +24,8 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   double usedGb = 0;
   double totalGb = 0;
   double? bandwidthMbps;
+  double? currentMbps;
+  bool throttled = false;
   String? expiresAt;
   String? planName;
   bool hasActivePlan = false;
@@ -105,7 +107,9 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
           : '${expiration.day.toString().padLeft(2, '0')}/${expiration.month.toString().padLeft(2, '0')}/${expiration.year}';
       final name = entitlement['planName'] as String?;
       final speed = (entitlement['bandwidthMbps'] as num?)?.toDouble();
-      final active = entitlement['status'] == 'active';
+      final current = (entitlement['currentMbps'] as num?)?.toDouble();
+      final slowed = entitlement['status'] == 'throttled';
+      final active = entitlement['status'] == 'active' || slowed;
       if (!mounted) return;
       final wasActive = hasActivePlan;
       setState(() {
@@ -115,6 +119,8 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
         usedGb = used;
         totalGb = total;
         bandwidthMbps = speed;
+        currentMbps = current;
+        throttled = slowed;
         expiresAt = exp;
         planName = name;
         hasActivePlan = active;
@@ -299,12 +305,20 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                       style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                     ),
                   ],
-                  if (hasActivePlan && bandwidthMbps != null) ...[
+                  if (hasActivePlan && throttled) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      S.isEn
+                          ? 'Data used up: speed reduced to ${S.formatMbps(currentMbps ?? 1)} until your plan is renewed.'
+                          : 'Données épuisées : vitesse réduite à ${S.formatMbps(currentMbps ?? 1)} jusqu’au renouvellement du forfait.',
+                      style: const TextStyle(color: Colors.orange, fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ] else if (hasActivePlan && bandwidthMbps != null) ...[
                     const SizedBox(height: 4),
                     Text(
                       S.isEn
-                          ? 'Max speed: ${bandwidthMbps!.toStringAsFixed(0)} Mb/s'
-                          : 'Débit max : ${bandwidthMbps!.toStringAsFixed(0)} Mb/s',
+                          ? 'Max speed: ${S.formatMbps(bandwidthMbps!)}'
+                          : 'Débit max : ${S.formatMbps(bandwidthMbps!)}',
                       style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                     ),
                   ],
