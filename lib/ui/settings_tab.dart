@@ -1,10 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
 import '../l10n/app_strings.dart';
-import '../services/nkc_api_client.dart';
 import '../services/settings_store.dart';
 import '../services/share_connection_service.dart';
 import '../theme/theme_controller.dart';
@@ -34,22 +32,6 @@ class _SettingsTabState extends State<SettingsTab> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(S.tokenCopied)),
     );
-  }
-
-  Future<void> _inviteFriend() async {
-    await Share.share(
-      S.invitation(
-        referralCode: ClientSessionService.instance.referralCode,
-        channel: kChannel,
-      ),
-    );
-    await _store.recordReferral();
-    if (mounted) setState(() {});
-    if (_store.hasReferralBadge && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(S.referralBadgeReached)),
-      );
-    }
   }
 
   Future<void> _openAdminGate() async {

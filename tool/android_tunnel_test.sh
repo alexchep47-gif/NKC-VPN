@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Runs TunnelTest on the connected Android device against a real Xray on this machine.
+#   tool/android_tunnel_test.sh <xray binary>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+xray="$1"
+work="$(mktemp -d)"
+python -m server.integration_real_xray "$xray" --serve "$work/profile.json" &
+server=$!
+finish() {
+  status=$?
+  if [[ $status -ne 0 ]]; then
+    adb logcat -d -s 'NkcVpnService:*' 'GoLog:*' 'AndroidRuntime:E' 'TestRunner:*' | tail -n 120 || true
+  fi
+  kill "$server" 2>/dev/null || true
+  wait "$server" 2>/dev/null || true
+  rm -rf "$work"
+  exit "$status"
+}
+trap finish EXIT
+
+for _ in $(seq 1 60); do
+  [[ -s "$work/profile.json" ]] && break
+  kill -0 "$server" || { echo "The test server did not start"; exit 1; }
+  sleep 1
+done
+profile="$(base64 -w0 "$work/profile.json" | tr '+/' '-_')"
+(cd android && ./gradlew :app:connectedDebugAndroidTest --console=plain \
+  -Ptarget-platform=android-x64 \
+  "-Pandroid.testInstrumentationRunnerArguments.profile=$profile")
+
+bytes="$("$xray" api statsquery --server 127.0.0.1:62789 --pattern 'user>>>' \
+  | python -c 'import json, sys; print(sum(int(item.get("value", 0)) for item in json.load(sys.stdin).get("stat", [])))')"
+echo "Traffic counted by the server for this phone: $bytes bytes"
+test "$bytes" -gt 10000

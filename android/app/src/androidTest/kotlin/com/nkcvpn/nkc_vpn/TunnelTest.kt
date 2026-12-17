@@ -1,0 +1,98 @@
+package com.nkcvpn.nkc_vpn
+
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.ParcelFileDescriptor
+import android.util.Base64
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Opens the real tunnel of the app on a real Android system, towards a real Xray
+ * server started by tool/android_tunnel_test.sh with an account created by the API.
+ */
+@RunWith(AndroidJUnit4::class)
+class TunnelTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val profile: JSONObject = JSONObject(
+        String(
+            Base64.decode(
+                InstrumentationRegistry.getArguments().getString("profile"),
+                Base64.URL_SAFE,
+            )
+        )
+    )
+
+    @Before
+    fun allowVpn() {
+        // Stands for the customer accepting Android's VPN dialog.
+        shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+    }
+
+    @After
+    fun disconnect() {
+        NkcVpnService.stop(context)
+        waitFor(15) { NkcVpnService.currentState == "disconnected" }
+    }
+
+    @Test
+    fun wholePhoneUsesTheTunnelAndCanReconnect() {
+        repeat(2) { attempt ->
+            connect(profile)
+            assertEquals("attempt $attempt: ${NkcVpnService.lastErrorDetail}", "connected", NkcVpnService.currentState)
+            assertTrue("The VPN is not the active network", vpnIsActive())
+            // Another application (the shell) must reach the Internet too, DNS included.
+            assertEquals("204", fetchFromAnotherApp("http://connectivitycheck.gstatic.com/generate_204"))
+            NkcVpnService.stop(context)
+            assertTrue("The tunnel did not stop", waitFor(15) { NkcVpnService.currentState == "disconnected" })
+            assertTrue("The VPN network survived", waitFor(15) { !vpnIsActive() })
+        }
+    }
+
+    @Test
+    fun unknownAccountIsNeverShownAsConnected() {
+        val stranger = JSONObject(profile.toString()).put("uuid", "00000000-0000-4000-8000-000000000000")
+        connect(stranger)
+        assertEquals("error", NkcVpnService.currentState)
+        assertTrue(
+            "Unclear message: ${NkcVpnService.lastErrorDetail}",
+            NkcVpnService.lastErrorDetail.orEmpty().contains("refuse ce compte"),
+        )
+        assertTrue("A VPN was left open", !vpnIsActive())
+    }
+
+    private fun connect(target: JSONObject) {
+        NkcVpnService.start(context, target.toString())
+        waitFor(90) { NkcVpnService.currentState == "connected" || NkcVpnService.currentState == "error" }
+    }
+
+    private fun vpnIsActive(): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        return manager.getNetworkCapabilities(manager.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    }
+
+    private fun fetchFromAnotherApp(url: String): String =
+        shell("curl --silent --max-time 20 --output /dev/null --write-out %{http_code} $url").trim()
+
+    private fun shell(command: String): String {
+        val output = instrumentation.uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString() }
+    }
+
+    private fun waitFor(seconds: Int, condition: () -> Boolean): Boolean {
+        repeat(seconds * 5) {
+            if (condition()) return true
+            Thread.sleep(200)
+        }
+        return condition()
+    }
+}

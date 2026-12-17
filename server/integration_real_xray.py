@@ -1,17 +1,23 @@
 """Full path with the real Xray binary: activation -> profile -> Internet through VLESS/Reality.
 
-Needs Internet access and a real Xray, so it runs in its own CI job:
+Needs Internet access and a real Xray, so it runs in its own CI jobs:
     python -m server.integration_real_xray /path/to/xray
+    python -m server.integration_real_xray /path/to/xray --serve profile.json
+The second form only prepares an account, writes its profile for the Android
+emulator, and keeps the server up until it is stopped.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
 
@@ -27,6 +33,7 @@ SHORT_ID = "0123456789abcdef"
 TOKEN = "NKC-ABCD-EFGH-IJKL-MNOP-QRST-UVWX"
 PASSWORD = "integration-password"
 TARGET = "https://www.gstatic.com/generate_204"
+HOST_SEEN_FROM_EMULATOR = "10.0.2.2"
 
 
 class Process:
@@ -47,13 +54,30 @@ class Process:
             self.child.wait(10)
 
 
+class RecordingShaper:
+    """Keeps Xray's marked route in the test without needing the VPS's tc setup."""
+
+    def __init__(self) -> None:
+        self.rates: dict[int, float] = {}
+
+    def apply(self, mark: int, rate: float) -> None:
+        self.rates[mark] = rate
+
+    def remove(self, mark: int) -> None:
+        self.rates.pop(mark, None)
+
+
 def server_config(private_key: str) -> dict:
-    """The parts of a 3x-ui configuration the API relies on."""
+    """The parts of 3x-ui's default configuration the API relies on."""
     return {
         "log": {"loglevel": "warning"},
         "api": {"tag": "api", "listen": API, "services": ["HandlerService", "StatsService", "RoutingService"]},
         "stats": {},
         "policy": {"levels": {"0": {"statsUserUplink": True, "statsUserDownlink": True}}},
+        "routing": {
+            "domainStrategy": "AsIs",
+            "rules": [{"type": "field", "protocol": ["bittorrent"], "outboundTag": "blocked"}],
+        },
         "inbounds": [{
             "tag": INBOUND, "listen": "127.0.0.1", "port": PORT, "protocol": "vless",
             "settings": {"clients": [], "decryption": "none"},
@@ -65,7 +89,10 @@ def server_config(private_key: str) -> dict:
                 },
             },
         }],
-        "outbounds": [{"tag": "direct", "protocol": "freedom"}],
+        "outbounds": [
+            {"tag": "direct", "protocol": "freedom"},
+            {"tag": "blocked", "protocol": "blackhole"},
+        ],
     }
 
 
@@ -77,7 +104,7 @@ def client_config(profile: dict) -> dict:
         "outbounds": [{
             "tag": "nkc-proxy", "protocol": "vless",
             "settings": {"vnext": [{
-                "address": "127.0.0.1", "port": profile["serverPort"],
+                "address": profile["serverHost"], "port": profile["serverPort"],
                 "users": [{"id": profile["uuid"], "encryption": "none", "flow": profile["flow"]}],
             }]},
             "streamSettings": {
@@ -106,54 +133,103 @@ def expect(condition: bool, label: str) -> None:
         raise SystemExit(1)
 
 
-def main(executable: str) -> None:
-    keys = subprocess.run([executable, "x25519"], capture_output=True, text=True, check=True).stdout
-    private_key, public_key = re.findall(r":\s*([A-Za-z0-9_-]{43})\b", keys)[:2]
-    with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
-        settings = Settings(
-            data_dir=root, database_path=root / "nkc.sqlite3", server_host="127.0.0.1", server_port=PORT,
+class Bench:
+    """A server, the API that manages it, and one customer with an active plan."""
+
+    def __init__(self, executable: str, root: Path, server_host: str, shaper: Any) -> None:
+        self.executable = executable
+        self.root = root
+        self.shaper = shaper
+        keys = subprocess.run([executable, "x25519"], capture_output=True, text=True, check=True).stdout
+        private_key, public_key = re.findall(r":\s*([A-Za-z0-9_-]{43})\b", keys)[:2]
+        self.settings = Settings(
+            data_dir=root, database_path=root / "nkc.sqlite3", server_host=server_host, server_port=PORT,
             server_name=SERVER_NAME, reality_public_key=public_key, reality_short_id=SHORT_ID,
             admin_user="admin", admin_password_hash=hash_password(PASSWORD), jwt_secret="x" * 40,
         )
-        controller = XrayController(executable, API, INBOUND, flow=settings.xray_flow)
-        server = Process(executable, server_config(private_key), root / "server.json")
-        client: Process | None = None
-        try:
-            server.start()
-            app = create_app(settings, xray_controller=controller, run_usage_worker=False)
-            with TestClient(app) as http:
-                session = http.post("/v1/session", json={"token": TOKEN, "deviceId": "integration-device-01"})
-                user = {"Authorization": f"Bearer {session.json()['accessToken']}"}
-                login = http.post("/admin/login", json={"username": "admin", "password": PASSWORD})
-                admin = {"Authorization": f"Bearer {login.json()['accessToken']}"}
-                activated = http.post("/admin/activate", headers=admin, json={
-                    "token": TOKEN, "planName": "Test", "totalGb": 1, "days": 1, "bandwidthMbps": 10,
-                }).json()["token"]
-                profile = http.post("/v1/profile", headers=user)
-                expect(profile.status_code == 200, "Le serveur délivre un profil")
+        self.controller = XrayController(executable, API, INBOUND, flow=self.settings.xray_flow)
+        self.server = Process(executable, server_config(private_key), root / "server.json")
+        self.app = create_app(
+            self.settings, xray_controller=self.controller, traffic_shaper=shaper, run_usage_worker=False
+        )
 
-                client = Process(executable, client_config(profile.json()["profile"]), root / "client.json")
-                client.start()
-                expect(internet_works(), "Internet passe dans le tunnel VLESS/Reality")
+    def subscribe(self, http: TestClient) -> tuple[dict, dict, int]:
+        session = http.post("/v1/session", json={"token": TOKEN, "deviceId": "integration-device-01"})
+        user = {"Authorization": f"Bearer {session.json()['accessToken']}"}
+        login = http.post("/admin/login", json={"username": "admin", "password": PASSWORD})
+        admin = {"Authorization": f"Bearer {login.json()['accessToken']}"}
+        activated = http.post("/admin/activate", headers=admin, json={
+            "token": TOKEN, "planName": "Test", "totalGb": 1, "days": 1, "bandwidthMbps": 10,
+        })
+        return user, admin, activated.json()["token"]["id"]
 
-                _sync_usage(settings, settings.database_path, controller, None)
-                used = http.get("/v1/me", headers=user).json()["entitlement"]["usedGb"]
-                expect(used > 0, "La consommation est comptée")
+    def sync(self) -> None:
+        _sync_usage(self.settings, self.settings.database_path, self.controller, self.shaper)
 
-                server.stop()
-                server.start()
-                expect(not internet_works(), "Xray redémarré oublie le compte")
-                _sync_usage(settings, settings.database_path, controller, None)
-                expect(internet_works(), "L'API rétablit le compte après le redémarrage")
 
-                http.post(f"/admin/tokens/{activated['id']}/revoke", headers=admin)
-                expect(not internet_works(), "Un compte révoqué n'a plus Internet")
-        finally:
-            if client is not None:
-                client.stop()
-            server.stop()
+def run_full_path(executable: str, root: Path) -> None:
+    bench = Bench(executable, root, "127.0.0.1", RecordingShaper())
+    client: Process | None = None
+    try:
+        bench.server.start()
+        with TestClient(bench.app) as http:
+            user, admin, token_id = bench.subscribe(http)
+            profile = http.post("/v1/profile", headers=user)
+            expect(profile.status_code == 200, "Le serveur délivre un profil")
+            expect(profile.json()["bandwidthLimited"], "Le plafond de débit est demandé")
+
+            client = Process(executable, client_config(profile.json()["profile"]), root / "client.json")
+            client.start()
+            expect(internet_works(), "Internet passe dans le tunnel VLESS/Reality")
+
+            bench.sync()
+            used = http.get("/v1/me", headers=user).json()["entitlement"]["usedGb"]
+            expect(used > 0, "La consommation est comptée")
+
+            bench.server.stop()
+            bench.server.start()
+            expect(not internet_works(), "Xray redémarré oublie le compte")
+            bench.sync()
+            expect(internet_works(), "L'API rétablit le compte après le redémarrage")
+
+            http.post(f"/admin/tokens/{token_id}/revoke", headers=admin)
+            expect(not internet_works(), "Un compte révoqué n'a plus Internet")
+            http.post(f"/admin/tokens/{token_id}/unrevoke", headers=admin)
+            expect(http.post("/v1/profile", headers=user).status_code == 200, "Le compte réactivé retrouve un profil")
+            expect(internet_works(), "Le compte réactivé retrouve Internet")
+    finally:
+        if client is not None:
+            client.stop()
+        bench.server.stop()
+
+
+def serve(executable: str, root: Path, target: Path) -> None:
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    bench = Bench(executable, root, HOST_SEEN_FROM_EMULATOR, None)
+    try:
+        bench.server.start()
+        with TestClient(bench.app) as http:
+            user, _, _ = bench.subscribe(http)
+            profile = http.post("/v1/profile", headers=user)
+            expect(profile.status_code == 200, "Le serveur délivre un profil")
+            target.write_text(json.dumps(profile.json()["profile"]))
+            while True:
+                signal.pause()
+    finally:
+        bench.server.stop()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("xray")
+    parser.add_argument("--serve", type=Path)
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory() as folder:
+        if options.serve:
+            serve(options.xray, Path(folder), options.serve)
+        else:
+            run_full_path(options.xray, Path(folder))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()

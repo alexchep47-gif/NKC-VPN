@@ -561,11 +561,13 @@ def _apply_shaping(settings: Settings, shaper: Any, mark: int, rate: float) -> b
         return False
 
 
-def _remove_from_xray(email: str, xray: Any) -> None:
-    rule_tag, outbound_tag = _rule_tags(email)
+def _remove_from_xray(email: str, xray: Any, shaper: Any) -> None:
     xray.remove_user(email)
-    xray.remove_routing_rule(rule_tag)
-    xray.remove_outbound(outbound_tag)
+    if shaper is not None:
+        # The rule and its marked outbound only exist to carry the speed limit.
+        rule_tag, outbound_tag = _rule_tags(email)
+        xray.remove_routing_rule(rule_tag)
+        xray.remove_outbound(outbound_tag)
 
 
 def _provision(row: sqlite3.Row, settings: Settings, xray: Any, shaper: Any) -> bool:
@@ -574,7 +576,7 @@ def _provision(row: sqlite3.Row, settings: Settings, xray: Any, shaper: Any) -> 
     mark = int(row["xray_mark"])
     rule_tag, outbound_tag = _rule_tags(email)
     # Leftovers of an earlier attempt would make the additions below fail.
-    _remove_from_xray(email, xray)
+    _remove_from_xray(email, xray, shaper)
     limited = False
     try:
         # Route and speed limit come first: the user is admitted last.
@@ -585,7 +587,7 @@ def _provision(row: sqlite3.Row, settings: Settings, xray: Any, shaper: Any) -> 
         xray.add_user(str(row["xray_uuid"]), email)
     except Exception:
         try:
-            _remove_from_xray(email, xray)
+            _remove_from_xray(email, xray, shaper)
             if limited:
                 shaper.remove(mark)
         except Exception:
@@ -598,7 +600,7 @@ def _deprovision(row: sqlite3.Row, xray: Any, shaper: Any) -> bool:
     if not row["xray_active"]:
         return True
     try:
-        _remove_from_xray(str(row["xray_email"] or ""), xray)
+        _remove_from_xray(str(row["xray_email"] or ""), xray, shaper)
     except Exception:
         # Do not include command output, UUID or token in logs/responses.
         return False
