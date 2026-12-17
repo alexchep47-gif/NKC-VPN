@@ -516,7 +516,7 @@ if [[ -n "$UPLINK" ]]; then
   sleep 3
   limited="$(tc class show dev "$UPLINK" | grep -c 'parent 1:1 ' || true)"
   echo "Limites de débit en place : $((limited > 0 ? limited - 1 : 0)) compte(s) (envoi et réception)"
-  grep -q 'connmark' <<<"$(tc filter show dev "$UPLINK" ingress)" \
+  grep -qE 'connmark|ctinfo' <<<"$(tc filter show dev "$UPLINK" ingress)" \
     || die "la redirection de réception sans marque de connexion : limites de réception inactives."
 fi
 cat <<EOF

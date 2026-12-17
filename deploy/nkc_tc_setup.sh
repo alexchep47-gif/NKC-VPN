@@ -37,9 +37,22 @@ ip link show "$UPLINK" >/dev/null 2>&1 || die "l'interface $UPLINK n'existe pas.
 undo_ingress() { tc qdisc del dev "$UPLINK" ingress 2>/dev/null || true; }
 trap 'undo_ingress; die "échec ligne $LINENO : redirection d entrée retirée, le serveur reste joignable."' ERR
 
-for module in ifb sch_htb sch_ingress cls_fw cls_u32 act_mirred act_connmark nf_conntrack; do
+for module in ifb sch_htb sch_ingress cls_fw cls_u32 act_mirred nf_conntrack; do
   if [[ "$module" == ifb ]]; then modprobe ifb numifbs=0; else modprobe "$module"; fi
 done
+
+# Deux façons de remettre la marque de la connexion sur un paquet entrant :
+# act_connmark, ou act_ctinfo (cpmark) quand le noyau refuse le premier.
+# NKC_TC_RESTORE=connmark|ctinfo impose l'une des deux (tests).
+restore=()
+for choice in ${NKC_TC_RESTORE:-connmark ctinfo}; do
+  case "$choice" in
+    connmark) modprobe act_connmark 2>/dev/null && restore=(action connmark) ;;
+    ctinfo) modprobe act_ctinfo 2>/dev/null && restore=(action ctinfo cpmark) ;;
+  esac
+  ((${#restore[@]})) && break
+done
+((${#restore[@]})) || die "ni act_connmark ni act_ctinfo ne se chargent : réception impossible à limiter."
 
 ip link show "$IFB" >/dev/null 2>&1 || ip link add "$IFB" type ifb
 ip link set dev "$IFB" up
@@ -65,7 +78,7 @@ done
 undo_ingress
 tc qdisc add dev "$UPLINK" handle ffff: ingress
 tc filter add dev "$UPLINK" parent ffff: protocol all prio 1 u32 match u32 0 0 \
-  action connmark action mirred egress redirect dev "$IFB"
+  "${restore[@]}" action mirred egress redirect dev "$IFB"
 
-grep -q 'connmark' <<<"$(tc filter show dev "$UPLINK" ingress)" || false
-echo "nkc-tc : limites de débit prêtes sur $UPLINK (envoi) et $IFB (réception)."
+grep -qE 'connmark|ctinfo' <<<"$(tc filter show dev "$UPLINK" ingress)" || false
+echo "nkc-tc : limites de débit prêtes sur $UPLINK (envoi) et $IFB (réception, ${restore[1]})."

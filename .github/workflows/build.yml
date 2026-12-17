@@ -55,8 +55,12 @@ jobs:
         # tc, IFB and the connection mark of deploy/nkc_tc_setup.sh, as on the VPS.
         run: |
           sudo modprobe ifb numifbs=0 2>/dev/null || sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"
-          sudo env "PATH=$PATH" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" \
-            python -m server.integration_shaping "$RUNNER_TEMP/xray/xray" deploy/nkc_tc_setup.sh
+          # Les deux façons de remettre la marque à l'entrée : act_connmark, puis act_ctinfo.
+          for restore in connmark ctinfo; do
+            echo "--- marque remise par act_$restore"
+            sudo env "PATH=$PATH" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" "NKC_TC_RESTORE=$restore" \
+              python -m server.integration_shaping "$RUNNER_TEMP/xray/xray" deploy/nkc_tc_setup.sh
+          done
 
   android-tunnel:
     name: Real tunnel on a real Android system
