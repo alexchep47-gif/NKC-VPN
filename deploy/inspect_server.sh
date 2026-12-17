@@ -229,8 +229,13 @@ for module in ifb sch_htb cls_fw act_mirred act_connmark act_ct act_ctinfo nf_co
   else state="absent"; fi
   echo "$module : $state"
 done
-echo "--- messages du noyau sur ces modules"
-dmesg 2>/dev/null | grep -iE 'connmark|act_ct|module|symbol' | tail -n 10 | hide_ips
+echo "--- chargement prévu (simulation, rien n'est chargé)"
+for module in act_connmark act_ctinfo act_ct; do modprobe -n -v "$module" 2>&1 | sed "s|^|$module : |"; done
+grep -rhs -E 'connmark|act_ct|blacklist|install' /etc/modprobe.d /lib/modprobe.d 2>/dev/null | grep -vE '^\s*#' | head -n 10
+echo "verrouillage du noyau : $(cat /sys/kernel/security/lockdown 2>/dev/null || echo inconnu)"
+echo "chargement de modules : $(cat /proc/sys/kernel/modules_disabled 2>/dev/null)"
+echo "--- derniers messages du noyau"
+dmesg 2>/dev/null | tail -n 15 | hide_ips
 
 section "Compteurs de trafic Xray par compte"
 if [[ -r "$api_env" ]]; then
