@@ -173,6 +173,21 @@ xray_bins=(/usr/local/x-ui/bin/xray-*)
 if [[ -e "${xray_bins[0]}" ]]; then printf '%s\n' "${xray_bins[@]##*/}"; else echo "binaire xray introuvable dans /usr/local/x-ui/bin"; fi
 if grep -qF 127.0.0.1 <<<"$(ss -ltnH 'sport = :62789')"; then echo "API Xray : 127.0.0.1:62789 en écoute"; else echo "API Xray : 62789 pas en écoute"; fi
 
+section "Comptes clients actifs dans Xray (inbound géré par l'API)"
+api_env=/etc/nkc-vpn/nkc-api.env
+if [[ -r "$api_env" ]]; then
+  tag="$(sed -n 's/^NKC_XRAY_INBOUND_TAG=//p' "$api_env" | tail -n 1)"
+  bin="$(sed -n 's/^NKC_XRAY_EXECUTABLE=//p' "$api_env" | tail -n 1)"
+  db="$(sed -n 's/^NKC_DATABASE_PATH=//p' "$api_env" | tail -n 1)"
+  in_xray="$("$bin" api inbounduser --server 127.0.0.1:62789 --tag "$tag" 2>/dev/null | grep -c '"email"' || true)"
+  echo "inbound $tag : $in_xray compte(s) dans Xray"
+  if [[ -r "$db" ]]; then
+    echo "base de l'API : $(sqlite3 -readonly "$db" "SELECT count(*) FROM tokens;" 2>/dev/null) jeton(s), dont $(sqlite3 -readonly "$db" "SELECT count(*) FROM tokens WHERE xray_uuid IS NOT NULL AND xray_uuid != '';" 2>/dev/null) avec un compte Xray"
+  fi
+else
+  echo "pas de fichier $api_env"
+fi
+
 section "Pare-feu"
 if command -v ufw >/dev/null; then ufw status | head -n 1; else echo "ufw absent"; fi
 
