@@ -9,6 +9,10 @@ internal object XrayConfig {
     const val PROXY_TAG = "nkc-proxy"
     private const val TUN_TAG = "nkc-tun-in"
     private const val DNS_TAG = "nkc-dns-out"
+    private const val BLOCK_TAG = "nkc-block"
+
+    /** The phone's DNS server: an address inside the tunnel that only Xray answers. */
+    const val TUN_DNS = "10.255.0.2"
     const val MTU = 1420
 
     /** Only the outbound: enough for libXray to test the account before the VPN opens. */
@@ -55,12 +59,21 @@ internal object XrayConfig {
                 "routing",
                 JSONObject().put(
                     "rules",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("inboundTag", JSONArray().put(TUN_TAG))
-                            .put("port", "53")
-                            .put("outboundTag", DNS_TAG)
-                    )
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("inboundTag", JSONArray().put(TUN_TAG))
+                                .put("port", "53")
+                                .put("outboundTag", DNS_TAG)
+                        )
+                        // Android first tries DNS over TLS (port 853) on the DNS server. Refused
+                        // at once, it falls back to port 53 instead of waiting for minutes.
+                        .put(
+                            JSONObject()
+                                .put("inboundTag", JSONArray().put(TUN_TAG))
+                                .put("ip", JSONArray().put(TUN_DNS))
+                                .put("outboundTag", BLOCK_TAG)
+                        )
                 )
             )
             // The first outbound is the default: everything else goes to the server,
@@ -70,6 +83,7 @@ internal object XrayConfig {
                 JSONArray()
                     .put(outbound(profile, serverAddress))
                     .put(JSONObject().put("tag", DNS_TAG).put("protocol", "dns"))
+                    .put(JSONObject().put("tag", BLOCK_TAG).put("protocol", "blackhole"))
             )
             .toString()
     }

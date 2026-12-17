@@ -16,8 +16,8 @@ finish() {
   status=$?
   if [[ $status -ne 0 ]]; then
     echo "----- Android log (app, Xray, test runner) -----"
-    grep -E 'NkcVpnService|TestRunner' "$work/logcat.txt" | grep -v 'TestRunner.*diagnosis' | tail -n 120 || true
-    echo "(full log: artifact android-tunnel-report, logcat.txt)"
+    grep -E 'NkcVpnService|TestRunner|app/dns|proxy/dns|from DNS|nkc-block|\[(Warning|Error)\]' "$work/logcat.txt" \
+      | grep -v 'TestRunner.*\bat ' | tail -n 400 || true
   else
     echo "----- Steps seen on the phone -----"
     grep -iE 'NkcVpnService|TestRunner.*(attempt|another app|diagnosis)|dns' "$work/logcat.txt" || true

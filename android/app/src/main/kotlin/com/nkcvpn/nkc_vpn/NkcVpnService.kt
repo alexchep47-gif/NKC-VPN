@@ -246,8 +246,8 @@ class NkcVpnService : VpnService() {
             .setMtu(XrayConfig.MTU)
             .addAddress("10.255.0.1", 30)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("1.1.1.1")
-            .addDnsServer("8.8.8.8")
+            // Answered by Xray inside the tunnel, which asks 1.1.1.1 over TCP through the server.
+            .addDnsServer(XrayConfig.TUN_DNS)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
         return builder.establish()
             ?: throw TunnelException("Android a refusé d’ouvrir le VPN. Autorise NKC VPN puis réessaie.")
