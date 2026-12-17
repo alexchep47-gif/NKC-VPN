@@ -109,7 +109,23 @@ class TunnelTest {
             seconds = 60,
         )
         Log.i("TestRunner", "another app saw: ${out.trim()} ${err.trim()}".take(300))
+        if (out.isBlank()) diagnose(host)
         return out.trim()
+    }
+
+    /** Tells a DNS failure from a routing failure, and a lasting one from a slow start. */
+    private fun diagnose(host: String) {
+        val (out, err) = shellScript(
+            """
+            echo "ip: ${'$'}(printf 'GET / HTTP/1.0\r\nHost: 1.1.1.1\r\n\r\n' | timeout 10 nc 1.1.1.1 80 | head -n 1)"
+            echo "dns: ${'$'}(timeout 10 ping -c 1 -W 5 $host 2>&1 | head -n 1)"
+            dumpsys connectivity | grep -iE 'VPN|NetworkAgentInfo|Private DNS|DnsAddresses' | head -n 25
+            sleep 20
+            echo "after 20 s: ${'$'}(printf 'GET /generate_204 HTTP/1.0\r\nHost: $host\r\n\r\n' | timeout 15 nc $host 80 | head -n 1)"
+            """.trimIndent(),
+            seconds = 90,
+        )
+        (out + "\n" + err).lines().filter { it.isNotBlank() }.forEach { Log.i("TestRunner", "diagnosis: ${it.take(300)}") }
     }
 
     private fun shell(command: String): String =
