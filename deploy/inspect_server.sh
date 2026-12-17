@@ -42,6 +42,60 @@ for name in nkc-api nkc-vpn-api; do
   systemctl cat "$name.service" >/dev/null 2>&1 && echo "service systemd existant : $name ($(systemctl is-active "$name"))"
 done
 
+section "API existante (service nkc-api)"
+if systemctl cat nkc-api.service >/dev/null 2>&1; then
+  echo "actif : $(systemctl is-active nkc-api) ; démarrage auto : $(systemctl is-enabled nkc-api 2>/dev/null)"
+  # Fichier d'unité : les valeurs des lignes Environment= sont masquées.
+  systemctl cat nkc-api.service \
+    | sed -E 's/^(Environment=[A-Za-z_]+)=.*/\1=<masqué>/; s/^(Environment="?[A-Za-z_]+)=[^"]*"?/\1=<masqué>/' | hide_ips
+  root="$(systemctl show nkc-api --property=WorkingDirectory --value)"
+  for env_file in $(systemctl show nkc-api --property=EnvironmentFiles --value | grep -oE '/[^ ]+'); do
+    [[ -r "$env_file" ]] || { echo "fichier d'environnement absent : $env_file"; continue; }
+    echo "--- $env_file (valeurs non secrètes seulement)"
+    while IFS='=' read -r key value; do
+      [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || continue
+      case "$key" in
+        NKC_XRAY_INBOUND_TAG|NKC_SERVER_PORT|NKC_DATA_DIR|NKC_DATABASE_PATH|NKC_XRAY_API_ADDRESS|\
+        NKC_XRAY_EXECUTABLE|NKC_REALITY_SERVER_NAME|NKC_XRAY_FLOW|NKC_JWT_HOURS|NKC_QUOTA_SYNC_SECONDS|NKC_PUBLIC_SITE_URL)
+          echo "$key=$value" | hide_ips ;;
+        *) echo "$key=<${#value} caractères>" ;;
+      esac
+    done < "$env_file"
+  done
+  if [[ -n "$root" && -d "$root" ]]; then
+    echo "--- contenu de $root"
+    find "$root" -mindepth 1 -maxdepth 1 -printf '%M %f\n' | sort -k2
+    if [[ -d "$root/server" ]]; then
+      echo "--- empreintes du code (à comparer avec le dépôt)"
+      (cd "$root/server" && sha256sum ./*.py 2>/dev/null | awk '{print substr($1,1,16), $2}')
+    fi
+    if [[ -d "$root/.git" ]]; then
+      echo "dépôt git : $(git -C "$root" log -1 --format='%h %cs %s' 2>/dev/null)"
+    fi
+  fi
+  echo "--- bases SQLite de l'API"
+  while IFS= read -r db; do
+    tables="$(sqlite3 -readonly "$db" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null | tr '\n' ' ')"
+    users="$(sqlite3 -readonly "$db" "SELECT count(*) FROM users;" 2>/dev/null || echo '-')"
+    echo "$db : $(stat -c %s "$db") octets ; tables : ${tables:-?}; comptes : $users"
+  done < <(find /opt/nkc-vpn /var/lib/nkc-vpn /etc/nkc-vpn -maxdepth 3 \( -name '*.sqlite3' -o -name '*.db' \) 2>/dev/null)
+  echo "--- /health local"
+  curl --silent --max-time 5 http://127.0.0.1:8000/health | hide_ips | sed -E 's/"(public_key|publicKey|short_id|shortId)":"[^"]*"/"\1":"<masqué>"/g'
+  echo
+  echo "--- derniers journaux"
+  journalctl -u nkc-api -n 15 --no-pager 2>/dev/null | cut -c 1-220 | hide_ips
+else
+  echo "aucun service nkc-api"
+fi
+
+section "Sites nginx de ${API_DOMAIN} (blocs complets, sans chemins de certificats)"
+nginx -T 2>/dev/null | awk -v d="$API_DOMAIN" '
+  /^# configuration file / { file = $4 }
+  /^[[:space:]]*server[[:space:]]*\{/ { inblock = 1; depth = 0; buf = "" }
+  inblock { buf = buf "\n" $0; depth += gsub(/\{/, "{"); depth -= gsub(/\}/, "}");
+            if (depth == 0) { if (buf ~ ("server_name[^;]*" d)) print "# " file buf; inblock = 0 } }
+' | grep -vE 'ssl_certificate|ssl_dhparam' | hide_ips
+
 section "nginx"
 if command -v nginx >/dev/null; then
   nginx -t 2>&1 | tail -n 1
