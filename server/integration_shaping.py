@@ -51,7 +51,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(chunk[:min(size, len(chunk))])
             size -= len(chunk)
     def do_PUT(self):
-        left = int(self.headers.get("Content-Length", "0"))
+        if "Content-Length" not in self.headers:
+            self.send_error(411)
+            return
+        left = int(self.headers["Content-Length"])
         while left > 0:
             left -= len(self.rfile.read(min(left, 65536)))
         self.send_response(204)
@@ -87,6 +90,9 @@ def tear_down_internet() -> None:
     subprocess.run(["ip", "link", "del", IFB], check=False)
 
 
+UPLOAD_FILE = Path(tempfile.gettempdir()) / "nkc-shaping-upload.bin"
+
+
 def measure(direction: str, proxy: bool) -> float:
     """Mbit/s of one transfer to the 'Internet', through the tunnel or directly."""
     route = ["--proxy", f"socks5h://127.0.0.1:{SOCKS}"] if proxy else []
@@ -96,9 +102,11 @@ def measure(direction: str, proxy: bool) -> float:
                    "--output", "/dev/null", "--write-out", "%{time_total}", f"{base}/bytes/{DOWNLOAD_BYTES}"]
         payload, size = None, DOWNLOAD_BYTES
     else:
-        command = ["curl", "--silent", "--fail", "--max-time", "120", *route, "--upload-file", "-",
+        # A file, not stdin: curl then sends Content-Length and the far end reads every byte.
+        UPLOAD_FILE.write_bytes(b"y" * UPLOAD_BYTES)
+        command = ["curl", "--silent", "--fail", "--max-time", "120", *route, "--upload-file", str(UPLOAD_FILE),
                    "--output", "/dev/null", "--write-out", "%{time_total}", f"{base}/upload"]
-        payload, size = b"y" * UPLOAD_BYTES, UPLOAD_BYTES
+        payload, size = None, UPLOAD_BYTES
     result = subprocess.run(command, input=payload, capture_output=True, check=False)
     if result.returncode != 0:
         print(f"ECHEC transfert {direction} (curl {result.returncode})", flush=True)
