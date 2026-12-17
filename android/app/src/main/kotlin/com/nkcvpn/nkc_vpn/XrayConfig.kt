@@ -33,7 +33,9 @@ internal object XrayConfig {
                     JSONObject()
                         .put("tag", "nkc-tun-in")
                         .put("protocol", "tun")
-                        .put("settings", JSONObject().put("mtu", MTU))
+                        // Without a name Xray lists the network interfaces to find a free
+                        // one, which Android forbids: the configuration is then refused.
+                        .put("settings", JSONObject().put("name", "tun0").put("mtu", MTU))
                 )
             )
             // A single outbound: everything that enters the tunnel goes to the server.
