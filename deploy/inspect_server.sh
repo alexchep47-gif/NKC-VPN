@@ -234,6 +234,17 @@ for module in act_connmark act_ctinfo act_ct; do modprobe -n -v "$module" 2>&1 |
 grep -rhs -E 'connmark|act_ct|blacklist|install' /etc/modprobe.d /lib/modprobe.d 2>/dev/null | grep -vE '^\s*#' | head -n 10
 echo "verrouillage du noyau : $(cat /sys/kernel/security/lockdown 2>/dev/null || echo inconnu)"
 echo "chargement de modules : $(cat /proc/sys/kernel/modules_disabled 2>/dev/null)"
+echo "--- espace disque"
+df -h / /var /boot 2>/dev/null | awk 'NR==1 || !seen[$1]++'
+echo "--- intégrité des fichiers du noyau en marche (dpkg --verify)"
+ko="/lib/modules/$(uname -r)/kernel/net/sched/act_connmark.ko"
+echo "act_connmark.ko : $(stat -c %s "$ko" 2>/dev/null) octets, $(file -b "$ko" 2>/dev/null | cut -c1-60)"
+package="$(dpkg -S "$ko" 2>/dev/null | cut -d: -f1)"
+if [[ -n "$package" ]]; then
+  broken="$(dpkg --verify "$package" 2>/dev/null)"
+  echo "paquet $package : $(grep -c . <<<"$broken" || true) fichier(s) différent(s) de l'original"
+  head -n 10 <<<"$broken"
+fi
 echo "--- derniers messages du noyau"
 dmesg 2>/dev/null | tail -n 15 | hide_ips
 
