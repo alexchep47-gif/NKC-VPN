@@ -7,6 +7,8 @@ import java.util.UUID
 /** Builds the JSON documents handed to libXray. Pure: no Android dependency. */
 internal object XrayConfig {
     const val PROXY_TAG = "nkc-proxy"
+    private const val TUN_TAG = "nkc-tun-in"
+    private const val DNS_TAG = "nkc-dns-out"
     const val MTU = 1420
 
     /** Only the outbound: enough for libXray to test the account before the VPN opens. */
@@ -31,15 +33,43 @@ internal object XrayConfig {
                 "inbounds",
                 JSONArray().put(
                     JSONObject()
-                        .put("tag", "nkc-tun-in")
+                        .put("tag", TUN_TAG)
                         .put("protocol", "tun")
                         // Without a name Xray lists the network interfaces to find a free
                         // one, which Android forbids: the configuration is then refused.
                         .put("settings", JSONObject().put("name", "tun0").put("mtu", MTU))
                 )
             )
-            // A single outbound: everything that enters the tunnel goes to the server.
-            .put("outbounds", JSONArray().put(outbound(profile, serverAddress)))
+            // The phone's DNS questions (port 53, usually UDP) are answered by Xray
+            // itself, which asks over TCP through the server. Relaying them as UDP
+            // left other apps without any answer after a reconnection.
+            .put(
+                "dns",
+                JSONObject()
+                    .put("servers", JSONArray().put("tcp://1.1.1.1").put("tcp://8.8.8.8"))
+                    // The tunnel routes IPv4 only: an IPv6 answer would lead nowhere.
+                    .put("queryStrategy", "UseIPv4")
+            )
+            .put(
+                "routing",
+                JSONObject().put(
+                    "rules",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("inboundTag", JSONArray().put(TUN_TAG))
+                            .put("port", "53")
+                            .put("outboundTag", DNS_TAG)
+                    )
+                )
+            )
+            // The first outbound is the default: everything else goes to the server,
+            // and so do Xray's own DNS queries.
+            .put(
+                "outbounds",
+                JSONArray()
+                    .put(outbound(profile, serverAddress))
+                    .put(JSONObject().put("tag", DNS_TAG).put("protocol", "dns"))
+            )
             .toString()
     }
 
