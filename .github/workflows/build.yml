@@ -93,6 +93,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Open the tunnel on Android 14
+        # The emulator shutdown can hang after a failure: do not burn the job's 45 minutes.
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34

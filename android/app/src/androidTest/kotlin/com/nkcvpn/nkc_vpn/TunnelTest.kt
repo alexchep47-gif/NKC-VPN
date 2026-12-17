@@ -64,7 +64,8 @@ class TunnelTest {
             assertTrue("The VPN is not the active network", vpnIsActive())
             // Another application (the shell) must reach the Internet too, DNS included.
             Log.i("TestRunner", "attempt $attempt: fetching from another app")
-            assertEquals("204", fetchFromAnotherApp("http://connectivitycheck.gstatic.com/generate_204"))
+            val status = fetchFromAnotherApp("connectivitycheck.gstatic.com")
+            assertTrue("attempt $attempt: another app got '$status'", status.startsWith("HTTP/") && " 204" in status)
             Log.i("TestRunner", "attempt $attempt: stopping the tunnel")
             NkcVpnService.stop(context)
             assertTrue("The tunnel did not stop", waitFor(15) { NkcVpnService.currentState == "disconnected" })
@@ -95,27 +96,51 @@ class TunnelTest {
             ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
     }
 
-    /** HTTP status seen by the shell user, a different app from NKC VPN. */
-    private fun fetchFromAnotherApp(url: String): String =
-        shell(
-            "timeout 40 curl --silent --max-time 25 --output /dev/null --write-out %{http_code} $url",
+    /**
+     * HTTP status line seen by the shell user, a different app from NKC VPN:
+     * DNS and a TCP connection made outside the app must cross the tunnel too.
+     * Uses toybox `nc`, present on every Android build (curl is not).
+     */
+    private fun fetchFromAnotherApp(host: String): String {
+        val (out, err) = shellScript(
+            """
+            printf 'GET /generate_204 HTTP/1.0\r\nHost: $host\r\nConnection: close\r\n\r\n' | timeout 30 nc $host 80 | head -n 1
+            """.trimIndent(),
             seconds = 60,
-        ).trim()
+        )
+        Log.i("TestRunner", "another app saw: ${out.trim()} ${err.trim()}".take(300))
+        return out.trim()
+    }
+
+    private fun shell(command: String): String =
+        read(ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)), 30)
+
+    /** Runs [script] with `sh` as the shell user; returns stdout and stderr, with a deadline. */
+    private fun shellScript(script: String, seconds: Long): Pair<String, String> {
+        val (stdout, stdin, stderr) = instrumentation.uiAutomation.executeShellCommandRwe("sh")
+        ParcelFileDescriptor.AutoCloseOutputStream(stdin).use { it.write((script + "\nexit\n").toByteArray()) }
+        val errors = Executors.newSingleThreadExecutor()
+        val err = errors.submit<String> { read(ParcelFileDescriptor.AutoCloseInputStream(stderr), seconds) }
+        val out = read(ParcelFileDescriptor.AutoCloseInputStream(stdout), seconds)
+        return try {
+            out to err.get(5, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            out to ""
+        } finally {
+            errors.shutdownNow()
+        }
+    }
 
     /**
-     * Runs a shell command and returns its output. The read happens on another
-     * thread with a deadline: a command that never closes its output must fail
-     * the test with a clear message, not hang the whole job.
+     * Reads a stream to its end on another thread: a command that never closes
+     * its output must fail the test with a clear message, not hang the job.
      */
-    private fun shell(command: String, seconds: Long = 30): String {
-        val output = instrumentation.uiAutomation.executeShellCommand(command)
-        val stream = ParcelFileDescriptor.AutoCloseInputStream(output)
+    private fun read(stream: java.io.InputStream, seconds: Long): String {
         val reader = Executors.newSingleThreadExecutor()
         try {
-            val text = reader.submit<String> { stream.readBytes().decodeToString() }
-            return text.get(seconds, TimeUnit.SECONDS)
+            return reader.submit<String> { stream.readBytes().decodeToString() }.get(seconds, TimeUnit.SECONDS)
         } catch (_: TimeoutException) {
-            throw AssertionError("Shell command did not finish within $seconds s: ${command.substringBefore(' ')}")
+            throw AssertionError("Shell command did not finish within $seconds s")
         } finally {
             stream.close()
             reader.shutdownNow()
