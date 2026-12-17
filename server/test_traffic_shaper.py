@@ -21,30 +21,30 @@ class LinuxTrafficShaperTests(unittest.TestCase):
         self.runner = FakeRunner()
         self.shaper = LinuxTrafficShaper("ens3", "ifb-nkc", runner=self.runner)
 
-    def test_apply_creates_ipv4_ipv6_filters_and_classes_on_both_links(self):
+    def test_apply_creates_one_filter_and_one_class_on_both_links(self):
         self.shaper.apply(42, 10)
-        self.assertEqual(len(self.runner.calls), 6)
+        self.assertEqual(len(self.runner.calls), 4)
         argv = [call[0] for call in self.runner.calls]
         self.assertEqual(argv[0][:3], ["tc", "class", "replace"])
         self.assertIn("classid", argv[0])
         self.assertIn("1:3a", argv[0])  # 0x10 + 42, in hex as tc reads it
-        self.assertIn("2:3a", argv[3])
+        self.assertIn("2:3a", argv[2])
         self.assertTrue(all(a[a.index("handle") + 1] == "0x2a" for a in argv if "filter" in a))
         self.assertTrue(all(a[a.index("flowid") + 1] in {"1:3a", "2:3a"} for a in argv if "filter" in a))
         self.assertIn("10mbit", argv[0])
-        self.assertIn("ifb-nkc", argv[3])
+        self.assertIn("ifb-nkc", argv[2])
         self.assertEqual(
             [a[a.index("protocol") + 1] for a in argv if "filter" in a],
-            ["ip", "ipv6", "ip", "ipv6"],
+            ["all", "all"],
         )
         for _, kwargs in self.runner.calls:
             self.assertFalse(kwargs["shell"])
             self.assertFalse(kwargs["check"])
             self.assertTrue(kwargs["capture_output"])
 
-    def test_remove_deletes_both_protocol_filters_and_classes(self):
+    def test_remove_deletes_filters_and_classes(self):
         self.shaper.remove(42)
-        self.assertEqual(len(self.runner.calls), 6)
+        self.assertEqual(len(self.runner.calls), 4)
         self.assertTrue(all(call[0][1] in {"filter", "class"} for call in self.runner.calls))
         self.assertTrue(all(any(value in {"0x2a", "1:3a", "2:3a"} for value in call[0]) for call in self.runner.calls))
 
@@ -53,7 +53,7 @@ class LinuxTrafficShaperTests(unittest.TestCase):
         self.runner.stderr = "RTNETLINK answers: No such file or directory"
         with self.assertLogs("server.traffic_shaper", level="INFO") as captured:
             self.shaper.remove(42)
-        self.assertEqual(len(self.runner.calls), 6)
+        self.assertEqual(len(self.runner.calls), 4)
         self.assertTrue(all("resource already absent" in line for line in captured.output))
 
     def test_remove_does_not_hide_non_missing_errors(self):

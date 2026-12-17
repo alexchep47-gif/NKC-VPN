@@ -112,6 +112,19 @@ class AdminUserService {
     return true;
   }
 
+  /// Change seulement le débit maximal : forfait, consommation et échéance restent.
+  Future<bool> setBandwidth(int tokenId, double bandwidthMbps) async {
+    final bearer = AdminStatsService.instance.accessToken;
+    if (bearer == null) return false;
+    await NkcApiClient.instance.put(
+      '/admin/tokens/$tokenId/bandwidth',
+      body: {'bandwidthMbps': bandwidthMbps},
+      bearer: bearer,
+    );
+    await load();
+    return true;
+  }
+
   Future<bool> activatePlan({
     String? token,
     int? tokenId,

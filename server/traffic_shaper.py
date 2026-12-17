@@ -103,30 +103,31 @@ class LinuxTrafficShaper:
         """Create/replace filters and classes for one marked subscriber."""
         mark = self._validate_mark(mark)
         rate = self._validate_rate(rate_mbps)
+        # HTB serves this many bytes per turn: at least one packet, at most its maximum.
+        quantum = max(1514, min(rate * 125_000 // 10, 200_000))
         for device, root in ((self.uplink_interface, "1"), (self.ifb_interface, "2")):
             self._run("apply", [
                 "tc", "class", "replace", "dev", device,
                 "parent", f"{root}:1", "classid", self.class_id(root, mark),
-                "htb", "rate", f"{rate}mbit", "ceil", f"{rate}mbit",
+                "htb", "rate", f"{rate}mbit", "ceil", f"{rate}mbit", "quantum", str(quantum),
             ])
-            for protocol in ("ip", "ipv6"):
-                self._run("apply", [
-                    "tc", "filter", "replace", "dev", device,
-                    "parent", f"{root}:", "protocol", protocol,
-                    "prio", "10", "handle", hex(mark), "fw",
-                    "flowid", self.class_id(root, mark),
-                ])
+            # One filter for IPv4 and IPv6: a tc priority holds a single protocol.
+            self._run("apply", [
+                "tc", "filter", "replace", "dev", device,
+                "parent", f"{root}:", "protocol", "all",
+                "prio", "10", "handle", hex(mark), "fw",
+                "flowid", self.class_id(root, mark),
+            ])
 
     def remove(self, mark: int) -> None:
         """Remove user-specific filters/classes; missing resources are already removed."""
         mark = self._validate_mark(mark)
         for device, root in ((self.uplink_interface, "1"), (self.ifb_interface, "2")):
-            for protocol in ("ip", "ipv6"):
-                self._run("remove", [
-                    "tc", "filter", "del", "dev", device,
-                    "parent", f"{root}:", "protocol", protocol,
-                    "prio", "10", "handle", hex(mark), "fw",
-                ], ignore_missing=True)
+            self._run("remove", [
+                "tc", "filter", "del", "dev", device,
+                "parent", f"{root}:", "protocol", "all",
+                "prio", "10", "handle", hex(mark), "fw",
+            ], ignore_missing=True)
             self._run("remove", [
                 "tc", "class", "del", "dev", device,
                 "classid", self.class_id(root, mark),

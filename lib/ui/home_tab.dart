@@ -23,6 +23,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   double remainingGb = 0;
   double usedGb = 0;
   double totalGb = 0;
+  double? bandwidthMbps;
   String? expiresAt;
   String? planName;
   bool hasActivePlan = false;
@@ -103,6 +104,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
           ? null
           : '${expiration.day.toString().padLeft(2, '0')}/${expiration.month.toString().padLeft(2, '0')}/${expiration.year}';
       final name = entitlement['planName'] as String?;
+      final speed = (entitlement['bandwidthMbps'] as num?)?.toDouble();
       final active = entitlement['status'] == 'active';
       if (!mounted) return;
       final wasActive = hasActivePlan;
@@ -112,6 +114,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
         remainingGb = remaining;
         usedGb = used;
         totalGb = total;
+        bandwidthMbps = speed;
         expiresAt = exp;
         planName = name;
         hasActivePlan = active;
@@ -278,6 +281,13 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 8),
                     Text(
+                      S.isEn
+                          ? '${S.formatGb(usedGb)} used of ${S.formatGb(totalGb > 0 ? totalGb : remainingGb + usedGb)}'
+                          : '${S.formatGb(usedGb)} utilisés sur ${S.formatGb(totalGb > 0 ? totalGb : remainingGb + usedGb)}',
+                      style: TextStyle(color: titleColor, fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
                       expiresAt != null ? '${S.expiresOn} $expiresAt' : '',
                       style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                     ),
@@ -286,6 +296,15 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                     const SizedBox(height: 8),
                     Text(
                       expiresAt != null ? '${S.expiresOn} $expiresAt' : '',
+                      style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
+                    ),
+                  ],
+                  if (hasActivePlan && bandwidthMbps != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      S.isEn
+                          ? 'Max speed: ${bandwidthMbps!.toStringAsFixed(0)} Mb/s'
+                          : 'Débit max : ${bandwidthMbps!.toStringAsFixed(0)} Mb/s',
                       style: TextStyle(color: isDark ? kMutedDark : kMuted, fontSize: 13),
                     ),
                   ],

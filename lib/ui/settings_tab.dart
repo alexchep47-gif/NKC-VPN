@@ -154,28 +154,6 @@ class _SettingsTabState extends State<SettingsTab> {
                     if (mounted) setState(() {});
                   },
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.speed, color: kGreen),
-                  title: Text(S.highPerf),
-                  value: _store.highPerf,
-                  activeColor: kGreen,
-                  onChanged: (v) async {
-                    await _store.setHighPerf(v);
-                    setState(() {});
-                  },
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: const Icon(Icons.compress, color: kGreen),
-                  title: Text(S.compress),
-                  value: _store.dataCompress,
-                  activeColor: kGreen,
-                  onChanged: (v) async {
-                    await _store.setCompress(v);
-                    setState(() {});
-                  },
-                ),
               ],
             ),
           ),

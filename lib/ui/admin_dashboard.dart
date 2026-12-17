@@ -459,12 +459,20 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                             if (v == 'activate') {
                               await _activatePlanDialog(preset: u);
                             }
+                            if (v == 'bandwidth') {
+                              await _setBandwidthDialog(u);
+                            }
                           },
                           itemBuilder: (_) => [
                             PopupMenuItem(
                               value: 'activate',
                               child: Text(S.activatePlan),
                             ),
+                            if (u.isActive)
+                              PopupMenuItem(
+                                value: 'bandwidth',
+                                child: Text(S.isEn ? 'Change speed limit' : 'Changer le débit'),
+                              ),
                             if (!u.revoked)
                               PopupMenuItem(
                                 value: 'revoke',
@@ -488,6 +496,62 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _setBandwidthDialog(AdminUserRecord user) async {
+    var chosen = user.bandwidthMbps ?? 10.0;
+    if (!_bwChoices.contains(chosen)) chosen = 10.0;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text(S.isEn ? 'Speed limit' : 'Débit maximal'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(user.token, style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<double>(
+                initialValue: chosen,
+                decoration: InputDecoration(labelText: S.bandwidthLimit),
+                items: [
+                  for (final b in _bwChoices)
+                    DropdownMenuItem(value: b, child: Text('${b.toStringAsFixed(0)} Mb/s')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setLocal(() => chosen = v);
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(
+                S.isEn
+                    ? 'Applies at once, in both directions. Quota and expiry do not change.'
+                    : 'Appliqué tout de suite, à l’envoi et à la réception. Le forfait et son échéance ne changent pas.',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(S.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(S.isEn ? 'Apply' : 'Appliquer')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await AdminUserService.instance.setBandwidth(user.id, chosen);
+      await _loadUsers();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(S.isEn
+            ? 'Speed limit set to ${chosen.toStringAsFixed(0)} Mb/s'
+            : 'Débit fixé à ${chosen.toStringAsFixed(0)} Mb/s'),
+      ));
+    } on NkcApiException catch (error) {
+      _showAdminError(error.message);
+    }
   }
 
   Widget _buildActions(Color titleColor) {

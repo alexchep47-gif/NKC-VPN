@@ -48,8 +48,8 @@ tree() {
   local device="$1" root="$2"
   tc qdisc del dev "$device" root 2>/dev/null || true
   tc qdisc add dev "$device" root handle "$root:" htb default 2
-  tc class add dev "$device" parent "$root:" classid "$root:1" htb rate "$TOTAL_RATE" ceil "$TOTAL_RATE"
-  tc class add dev "$device" parent "$root:1" classid "$root:2" htb rate "$TOTAL_RATE" ceil "$TOTAL_RATE"
+  tc class add dev "$device" parent "$root:" classid "$root:1" htb rate "$TOTAL_RATE" ceil "$TOTAL_RATE" quantum 200000
+  tc class add dev "$device" parent "$root:1" classid "$root:2" htb rate "$TOTAL_RATE" ceil "$TOTAL_RATE" quantum 200000
 }
 tree "$UPLINK" 1
 tree "$IFB" 2

@@ -23,10 +23,6 @@ class S {
       isEn ? 'Refer 5 friends = 1 GB free' : 'Parraine 5 amis = 1 Go gratuit';
   static String get shareConnection =>
       isEn ? 'Share my connection' : 'Partager ma connexion';
-  static String get highPerf =>
-      isEn ? 'High performance mode' : 'Mode haute performance';
-  static String get compress =>
-      isEn ? 'Data compression' : 'Compression des données';
   static String get darkMode => isEn ? 'Dark mode' : 'Mode sombre';
   static String get language => isEn ? 'Language' : 'Langue';
   static String get support => isEn ? 'Support' : 'Support';
@@ -150,9 +146,15 @@ class S {
   static String get dataUnit => isEn ? 'GB' : 'Go';
 
   /// Format remaining or plan size. High values or unlimited flag → "Unlimited" / "Illimité".
+  /// Quantité de données lisible : en Mo sous 1 Go, sinon en Go avec deux décimales
+  /// au plus, pour que la consommation se voie dès les premiers mégaoctets.
   static String formatGb(double gb, {bool unlimited = false}) {
     if (unlimited || gb >= 500) return S.unlimited;
-    final v = gb == gb.roundToDouble() ? gb.toInt().toString() : gb.toStringAsFixed(1);
+    if (gb <= 0) return '0 $dataUnit';
+    if (gb < 1) return '${(gb * 1024).round()} ${isEn ? 'MB' : 'Mo'}';
+    var v = gb.toStringAsFixed(2);
+    v = v.replaceFirst(RegExp(r'\.?0+$'), '');
+    if (!isEn) v = v.replaceAll('.', ',');
     return '$v $dataUnit';
   }
 }
