@@ -69,8 +69,27 @@ jobs:
           VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
         run: |
           install -d -m 0700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          # A key pasted from a phone often loses its line breaks or gains \r: rebuild it.
+          python3 - > ~/.ssh/deploy_key <<'PY'
+          import os, re, textwrap
+          key = os.environ["VPS_SSH_KEY"].replace("\r", "").strip()
+          match = re.search(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", key, re.S)
+          if match:
+              body = re.sub(r"\s+", "", match.group(2))
+              key = f"-----BEGIN {match.group(1)}-----\n" + "\n".join(textwrap.wrap(body, 70)) + f"\n-----END {match.group(1)}-----"
+          print(key)
+          PY
           chmod 0600 ~/.ssh/deploy_key
+          if ! ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null 2>&1; then
+            first="$(head -n 1 ~/.ssh/deploy_key | cut -c1-40)"
+            case "$first" in
+              ssh-ed25519*|ssh-rsa*) echo "::error::VPS_SSH_KEY contient la clé PUBLIQUE : il faut la clé privée (fichier sans .pub)";;
+              -----BEGIN*) echo "::error::VPS_SSH_KEY est incomplète ou abîmée : recopie tout le fichier, de BEGIN à END";;
+              *) echo "::error::VPS_SSH_KEY ne ressemble pas à une clé privée SSH (elle doit commencer par -----BEGIN)";;
+            esac
+            exit 1
+          fi
+          echo "Clé privée : lisible"
           if [[ -n "$VPS_HOST_KEY" ]]; then
             printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
           else
