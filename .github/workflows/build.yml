@@ -15,6 +15,16 @@ permissions:
   contents: write
 
 jobs:
+  deploy-scripts:
+    name: Deploy scripts pass shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the deploy scripts
+        run: |
+          shellcheck -S warning deploy/*.sh
+          for script in deploy/*.sh; do bash -n "$script"; done
+
   integration-xray:
     name: Activation, tunnel and quota with a real Xray
     runs-on: ubuntu-latest

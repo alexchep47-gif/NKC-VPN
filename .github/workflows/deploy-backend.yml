@@ -1,0 +1,139 @@
+name: Deploy backend
+
+# Lancé à la main uniquement (onglet Actions > Deploy backend > Run workflow).
+#   inspect : décrit le serveur, ne modifie rien.
+#   deploy  : installe ou met à jour l'API NKC, l'inbound Reality et le site api.nkc-vpn.online.
+#
+# Secrets du dépôt (Settings > Secrets and variables > Actions) :
+#   VPS_HOST, VPS_USER, VPS_SSH_KEY         accès SSH (clé dédiée à ce déploiement)
+#   NKC_ADMIN_USER, NKC_ADMIN_PASSWORD      compte administrateur de l'API (deploy)
+#   VPS_HOST_KEY (facultatif)               ligne known_hosts du serveur, pour épingler sa clé
+#   CERTBOT_EMAIL (facultatif)              adresse pour Let's Encrypt
+#
+# Le dépôt est public, ses journaux aussi : rien de secret n'y est écrit.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "inspect (ne modifie rien) ou deploy"
+        type: choice
+        options: [inspect, deploy]
+        default: inspect
+      reality_port:
+        description: "Port de l'inbound VLESS/Reality créé s'il n'existe pas"
+        default: "8443"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  server:
+    name: ${{ inputs.action }} on the VPS
+    # Seul le propriétaire du dépôt peut agir sur le serveur.
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      API_DOMAIN: api.nkc-vpn.online
+      REMOTE_DIR: /root/nkc-deploy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the secrets
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          NKC_ADMIN_USER: ${{ secrets.NKC_ADMIN_USER }}
+          NKC_ADMIN_PASSWORD: ${{ secrets.NKC_ADMIN_PASSWORD }}
+        run: |
+          missing=()
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY; do [[ -n "${!name}" ]] || missing+=("$name"); done
+          if [[ "${{ inputs.action }}" == deploy ]]; then
+            for name in NKC_ADMIN_USER NKC_ADMIN_PASSWORD; do [[ -n "${!name}" ]] || missing+=("$name"); done
+          fi
+          if ((${#missing[@]})); then
+            echo "::error::Secrets manquants : ${missing[*]}"
+            exit 1
+          fi
+          [[ "${{ inputs.reality_port }}" =~ ^[0-9]{2,5}$ ]] || { echo "::error::Port invalide"; exit 1; }
+          echo "::add-mask::$VPS_HOST"
+
+      - name: Prepare SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+        run: |
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 0600 ~/.ssh/deploy_key
+          if [[ -n "$VPS_HOST_KEY" ]]; then
+            printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+          else
+            # Sans clé épinglée, celle du serveur est acceptée telle qu'elle est vue maintenant.
+            ssh-keyscan -T 15 -t ed25519 "$VPS_HOST" 2>/dev/null > ~/.ssh/known_hosts
+            [[ -s ~/.ssh/known_hosts ]] || { echo "::error::Le serveur ne répond pas en SSH"; exit 1; }
+            echo "Empreinte du serveur (à comparer avec : ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) :"
+            ssh-keygen -lf ~/.ssh/known_hosts | awk '{print $1, $2, $4}'
+          fi
+          cat > ~/.ssh/config <<EOF
+          Host vps
+            HostName $VPS_HOST
+            User $VPS_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            LogLevel ERROR
+            ServerAliveInterval 15
+          EOF
+          ssh vps true || { echo "::error::Connexion SSH refusée (clé, utilisateur ou pare-feu)"; exit 1; }
+          echo "Connexion SSH : OK"
+
+      - name: Send the scripts and the API code
+        run: |
+          [[ "$VPS_USER" == root ]] && sudo_cmd="" || sudo_cmd="sudo"
+          echo "SUDO=$sudo_cmd" >> "$GITHUB_ENV"
+          tar -czf - deploy server/*.py server/requirements.txt \
+            | ssh vps "$sudo_cmd rm -rf $REMOTE_DIR && $sudo_cmd install -d -m 0700 $REMOTE_DIR && $sudo_cmd tar -xzf - -C $REMOTE_DIR"
+
+      - name: Inspect the server (changes nothing)
+        if: inputs.action == 'inspect'
+        run: ssh vps "$SUDO bash $REMOTE_DIR/deploy/inspect_server.sh"
+
+      - name: Deploy
+        if: inputs.action == 'deploy'
+        env:
+          NKC_ADMIN_USER: ${{ secrets.NKC_ADMIN_USER }}
+          NKC_ADMIN_PASSWORD: ${{ secrets.NKC_ADMIN_PASSWORD }}
+          CERTBOT_EMAIL: ${{ secrets.CERTBOT_EMAIL }}
+        run: |
+          # Les secrets voyagent dans l'entrée standard de SSH : jamais en argument, jamais dans un fichier.
+          {
+            printf 'export NKC_ADMIN_USER=%q\n' "$NKC_ADMIN_USER"
+            printf 'export NKC_ADMIN_PASSWORD=%q\n' "$NKC_ADMIN_PASSWORD"
+            printf 'export CERTBOT_EMAIL=%q\n' "$CERTBOT_EMAIL"
+            printf 'export NKC_SERVER_HOST=%q\n' "$VPS_HOST"
+            printf 'export REALITY_PORT=%q\n' "${{ inputs.reality_port }}"
+            printf 'export NKC_SOURCE_DIR=%q\n' "$REMOTE_DIR"
+            printf 'bash %q/deploy/install_nkc_api.sh 2>&1\n' "$REMOTE_DIR"
+          } | ssh vps "$SUDO bash -s" | sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g'
+          exit "${PIPESTATUS[1]}"
+
+      - name: Check from the Internet
+        if: inputs.action == 'deploy'
+        run: |
+          body="$(curl --fail --silent --show-error --max-time 20 "https://$API_DOMAIN/health")"
+          echo "https://$API_DOMAIN/health -> $body"
+          grep -q '"vless-reality"' <<<"$body"
+          port="$(ssh vps "$SUDO sed -n 's/^NKC_SERVER_PORT=//p' /etc/nkc-vpn/nkc-api.env")"
+          timeout 10 bash -c "</dev/tcp/$VPS_HOST/$port" && echo "Port VPN $port : joignable depuis Internet"
+
+      - name: Clean up
+        if: always()
+        run: |
+          ssh vps "$SUDO rm -rf $REMOTE_DIR" 2>/dev/null || true
+          rm -f ~/.ssh/deploy_key

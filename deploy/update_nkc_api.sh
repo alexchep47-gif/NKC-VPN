@@ -12,7 +12,6 @@ set -Eeuo pipefail
 REPO_URL="${REPO_URL:-https://github.com/alexchep47-gif/NKC-VPN.git}"
 REPO_REF="${REPO_REF:-main}"
 BACKUP_ROOT="${BACKUP_ROOT:-/var/backups/nkc-vpn}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8000/health}"
 MODE="${1:-update}"
 
 die() { echo "ARRET : $*" >&2; exit 1; }
@@ -33,6 +32,9 @@ APP_ROOT="$(property WorkingDirectory)"
 SERVICE_USER="$(property User)"; SERVICE_USER="${SERVICE_USER:-root}"
 ENV_FILE="$(property EnvironmentFiles | awk '{print $1; exit}')"
 PYTHON="$(property ExecStart | sed -n 's/.*path=\([^ ;]*\)\/[^ ;]*.*/\1/p' | head -n 1)/python"
+# Le port vient du service lui-même : 8000 peut appartenir à un autre programme.
+API_PORT="$(property ExecStart | grep -oE -- '--port [0-9]+' | awk '{print $2}' | head -n 1 || true)"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${API_PORT:-8000}/health}"
 [[ -d "$APP_ROOT/server" ]] || die "dossier $APP_ROOT/server introuvable."
 [[ -f "$ENV_FILE" ]] || die "fichier de configuration du service introuvable."
 [[ -x "$PYTHON" ]] || die "environnement Python introuvable ($PYTHON)."
