@@ -27,7 +27,10 @@ class LinuxTrafficShaperTests(unittest.TestCase):
         argv = [call[0] for call in self.runner.calls]
         self.assertEqual(argv[0][:3], ["tc", "class", "replace"])
         self.assertIn("classid", argv[0])
-        self.assertIn("1:42", argv[0])
+        self.assertIn("1:3a", argv[0])  # 0x10 + 42, in hex as tc reads it
+        self.assertIn("2:3a", argv[3])
+        self.assertTrue(all(a[a.index("handle") + 1] == "0x2a" for a in argv if "filter" in a))
+        self.assertTrue(all(a[a.index("flowid") + 1] in {"1:3a", "2:3a"} for a in argv if "filter" in a))
         self.assertIn("10mbit", argv[0])
         self.assertIn("ifb-nkc", argv[3])
         self.assertEqual(
@@ -43,7 +46,7 @@ class LinuxTrafficShaperTests(unittest.TestCase):
         self.shaper.remove(42)
         self.assertEqual(len(self.runner.calls), 6)
         self.assertTrue(all(call[0][1] in {"filter", "class"} for call in self.runner.calls))
-        self.assertTrue(all(any("42" in value for value in call[0]) for call in self.runner.calls))
+        self.assertTrue(all(any(value in {"0x2a", "1:3a", "2:3a"} for value in call[0]) for call in self.runner.calls))
 
     def test_remove_treats_missing_resources_as_success(self):
         self.runner.returncode = 2
@@ -68,10 +71,17 @@ class LinuxTrafficShaperTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.shaper.apply(42, 3)
         with self.assertRaises(ValueError):
-            self.shaper.apply(65535, 10)
+            self.shaper.apply(65535 - 0x10, 10)
+        with self.assertRaises(ValueError):
+            self.shaper.apply(0, 10)
         with self.assertRaises(ValueError):
             LinuxTrafficShaper("ens3;touch /tmp/pwned", "ifb-nkc", runner=self.runner)
         self.assertEqual(self.runner.calls, [])
+
+    def test_first_account_does_not_reuse_the_parent_or_default_class(self):
+        self.shaper.apply(1, 10)
+        classes = {call[0][call[0].index("classid") + 1] for call in self.runner.calls if "class" in call[0]}
+        self.assertEqual(classes, {"1:11", "2:11"})
 
     def test_command_failure_keeps_diagnostic_but_redacts_sensitive_values(self):
         token = "NKC-ABCD-EFGH-IJKL-MNOP-QRST-UVWX"

@@ -28,6 +28,8 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from .traffic_shaper import MAX_MARK
+
 TOKEN_PATTERN = re.compile(r"^NKC(?:-[A-Z0-9]{4}){6}$")
 BANDWIDTH_CHOICES = {1, 2, 5, 10, 20, 50, 100}
 BYTES_PER_GB = 1_000_000_000
@@ -379,6 +381,11 @@ class AdminPlanRequest(BaseModel):
     bandwidth_mbps: float = Field(alias="bandwidthMbps", gt=0, le=100)
 
 
+class AdminBandwidthRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    bandwidth_mbps: float = Field(alias="bandwidthMbps", gt=0, le=100)
+
+
 class AdminSettingsRequest(BaseModel):
     quota_sync_seconds: int = Field(alias="quotaSyncSeconds", ge=10, le=3600)
 
@@ -695,6 +702,24 @@ def _sync_usage(settings: Settings, database: Path, xray: Any, shaper: Any) -> N
     _reconcile(to_keep, settings, xray, shaper)
 
 
+def _reapply_shaping(settings: Settings, database: Path, shaper: Any) -> None:
+    """Speed limits live in the kernel: after a host reset of tc, set them all again."""
+    if shaper is None:
+        return
+    with connect_database(database) as connection:
+        rows = connection.execute(
+            "SELECT * FROM tokens WHERE xray_email IS NOT NULL AND xray_active=1 ORDER BY id"
+        ).fetchall()
+    applied = 0
+    for row in rows:
+        if _status(row) != "active" or not row["xray_mark"]:
+            continue
+        with _PROVISION_LOCK:
+            if _apply_shaping(settings, shaper, int(row["xray_mark"]), float(row["bandwidth_mbps"] or 0)):
+                applied += 1
+    _LOG.info("Speed limit set for %d account(s)", applied)
+
+
 def _quota_sync_seconds(database: Path, default: int) -> int:
     with connect_database(database) as connection:
         row = connection.execute(
@@ -762,6 +787,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         initialize_database(current.database_path)
+        if run_usage_worker:
+            await asyncio.to_thread(_reapply_shaping, current, current.database_path, traffic_shaper)
         task = None
         if run_usage_worker and xray_controller is not None:
             task = asyncio.create_task(
@@ -961,7 +988,7 @@ def create_app(
                 )
                 locked = connection.execute("SELECT * FROM tokens WHERE id=?", (locked["id"],)).fetchone()
             mark = int(locked["xray_mark"])
-            if not 1 <= mark <= 65534:
+            if not 1 <= mark <= MAX_MARK:
                 raise HTTPException(status_code=503, detail="Capacité de comptes dépassée")
 
         try:
@@ -1162,6 +1189,31 @@ def create_app(
             except Exception:
                 raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
         return {"ok": True, "token": _entitlement(saved)}
+
+    @app.put("/admin/tokens/{token_id}/bandwidth")
+    def admin_set_bandwidth(
+        token_id: int, body: AdminBandwidthRequest, authorization: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        """Change only the speed limit of an account: quota, usage and expiry stay as they are."""
+        admin = _admin_identity(current, authorization)
+        if float(body.bandwidth_mbps) not in BANDWIDTH_CHOICES:
+            raise HTTPException(status_code=400, detail="Débit invalide")
+        with connect_database(current.database_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Token administrateur introuvable")
+            connection.execute("UPDATE tokens SET bandwidth_mbps=? WHERE id=?", (body.bandwidth_mbps, token_id))
+            _audit(connection, admin, "bandwidth", row["token_fingerprint"])
+            saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
+        applied = False
+        if saved["xray_active"] and saved["xray_mark"] and _status(saved) == "active":
+            with _PROVISION_LOCK:
+                try:
+                    applied = _apply_shaping(current, traffic_shaper, int(saved["xray_mark"]), float(body.bandwidth_mbps))
+                except Exception:
+                    raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
+        return {"ok": True, "applied": applied, "token": _entitlement(saved)}
 
     def change_token_status(token_id: int, admin: str, revoke: bool) -> dict[str, Any]:
         if revoke and xray_controller is not None:

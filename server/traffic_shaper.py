@@ -1,8 +1,18 @@
 """Linux traffic shaping for Xray per-user fwmarks.
 
-This module only manages per-user classes and filters. It deliberately does not
-create or replace root qdiscs, IFB devices, nftables rules, or host routing:
-those are host-level changes and must be configured after inspecting the VPS.
+This module only manages per-user classes and filters. The host part (root HTB
+qdiscs, IFB device, ingress redirect that restores the connection mark) is set
+up once by deploy/nkc_tc_setup.sh, which defines the class layout used here:
+
+    <root>:1      parent class of everything
+    <root>:2      default class: traffic of no account (SSH, panel, the phones' own
+                  connections to the server)
+    <root>:<id>   one class per account, id = USER_CLASS_OFFSET + mark, in hex as tc reads it
+
+Upload of an account leaves the uplink with Xray's socket mark. Download comes
+back on the uplink's ingress, where the mark is restored from the connection
+before the packet is redirected to the IFB device. Both are matched by the
+same fw filter on the mark.
 """
 from __future__ import annotations
 
@@ -15,6 +25,8 @@ from typing import Any
 _LOG = logging.getLogger(__name__)
 _INTERFACE = re.compile(r"^[A-Za-z0-9_.:-]{1,15}$")
 _ALLOWED_RATES = {1, 2, 5, 10, 20, 50, 100}
+USER_CLASS_OFFSET = 0x10
+MAX_MARK = 0xFFFF - USER_CLASS_OFFSET - 1
 _NKC_TOKEN = re.compile(r"\bNKC(?:-[A-Z0-9]{4}){6}\b", re.IGNORECASE)
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b", re.IGNORECASE)
 _EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
@@ -72,9 +84,14 @@ class LinuxTrafficShaper:
 
     @staticmethod
     def _validate_mark(mark: int) -> int:
-        if isinstance(mark, bool) or not isinstance(mark, int) or not 1 <= mark <= 65534:
-            raise ValueError("mark must be an integer between 1 and 65534")
+        if isinstance(mark, bool) or not isinstance(mark, int) or not 1 <= mark <= MAX_MARK:
+            raise ValueError(f"mark must be an integer between 1 and {MAX_MARK}")
         return mark
+
+    @staticmethod
+    def class_id(root: str, mark: int) -> str:
+        """tc reads class minors in hexadecimal: write them so, past the fixed classes."""
+        return f"{root}:{USER_CLASS_OFFSET + mark:x}"
 
     @staticmethod
     def _validate_rate(rate_mbps: float) -> int:
@@ -89,15 +106,15 @@ class LinuxTrafficShaper:
         for device, root in ((self.uplink_interface, "1"), (self.ifb_interface, "2")):
             self._run("apply", [
                 "tc", "class", "replace", "dev", device,
-                "parent", f"{root}:1", "classid", f"{root}:{mark}",
+                "parent", f"{root}:1", "classid", self.class_id(root, mark),
                 "htb", "rate", f"{rate}mbit", "ceil", f"{rate}mbit",
             ])
             for protocol in ("ip", "ipv6"):
                 self._run("apply", [
                     "tc", "filter", "replace", "dev", device,
                     "parent", f"{root}:", "protocol", protocol,
-                    "prio", "10", "handle", str(mark), "fw",
-                    "flowid", f"{root}:{mark}",
+                    "prio", "10", "handle", hex(mark), "fw",
+                    "flowid", self.class_id(root, mark),
                 ])
 
     def remove(self, mark: int) -> None:
@@ -108,11 +125,11 @@ class LinuxTrafficShaper:
                 self._run("remove", [
                     "tc", "filter", "del", "dev", device,
                     "parent", f"{root}:", "protocol", protocol,
-                    "prio", "10", "handle", str(mark), "fw",
+                    "prio", "10", "handle", hex(mark), "fw",
                 ], ignore_missing=True)
             self._run("remove", [
                 "tc", "class", "del", "dev", device,
-                "classid", f"{root}:{mark}",
+                "classid", self.class_id(root, mark),
             ], ignore_missing=True)
 
     def _run(self, operation: str, argv: list[str], *, ignore_missing: bool = False) -> None:

@@ -13,7 +13,7 @@ from .traffic_shaper import LinuxTrafficShaper
 from .xray_control import XrayCommandError, XrayController
 
 TEST_EMAIL = "nkc_selftest"
-TEST_MARK = 65534
+TEST_MARK = 65000  # au-delà des numéros de comptes, sous MAX_MARK
 
 
 def check_xray(settings: Settings) -> None:

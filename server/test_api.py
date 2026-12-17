@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from server.api import (
     Settings,
+    _reapply_shaping,
     _sync_usage,
     connect_database,
     create_app,
@@ -250,6 +251,41 @@ class ApiIntegrationTests(unittest.TestCase):
         with connect_database(self.settings.database_path) as connection:
             row = connection.execute("SELECT xray_active FROM tokens").fetchone()
         self.assertEqual(row["xray_active"], 0)
+
+    def test_admin_changes_bandwidth_without_touching_quota(self):
+        headers = self.create_client_session()
+        self.activate(quota_gb=2, rate=10)
+        self.assertEqual(self.client.post("/v1/profile", headers=headers).status_code, 200)
+        with connect_database(self.settings.database_path) as connection:
+            connection.execute("UPDATE tokens SET used_gb=0.5")
+            row = connection.execute("SELECT * FROM tokens").fetchone()
+        token_id, mark = row["id"], row["xray_mark"]
+        response = self.client.put(
+            f"/admin/tokens/{token_id}/bandwidth", headers=self.admin_headers, json={"bandwidthMbps": 2}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["applied"])
+        self.assertEqual(self.shaper.rates[mark], 2)
+        entitlement = self.client.get("/v1/me", headers=headers).json()["entitlement"]
+        self.assertEqual(entitlement["bandwidthMbps"], 2)
+        self.assertAlmostEqual(entitlement["usedGb"], 0.5)
+        self.assertEqual(entitlement["status"], "active")
+        self.assertEqual(
+            self.client.put(f"/admin/tokens/{token_id}/bandwidth", headers=self.admin_headers,
+                            json={"bandwidthMbps": 3}).status_code, 400)
+        self.assertEqual(
+            self.client.put(f"/admin/tokens/{token_id}/bandwidth", json={"bandwidthMbps": 5}).status_code, 401)
+        self.assertEqual(
+            self.client.put("/admin/tokens/9999/bandwidth", headers=self.admin_headers,
+                            json={"bandwidthMbps": 5}).status_code, 404)
+
+    def test_startup_sets_the_speed_limit_of_every_active_account_again(self):
+        headers = self.create_client_session()
+        self.activate(quota_gb=2, rate=20)
+        self.assertEqual(self.client.post("/v1/profile", headers=headers).status_code, 200)
+        self.shaper.rates.clear()
+        _reapply_shaping(self.settings, self.settings.database_path, self.shaper)
+        self.assertEqual(list(self.shaper.rates.values()), [20])
 
     def test_revoke_unrevoke_and_admin_device_reset(self):
         old_headers = self.create_client_session()
