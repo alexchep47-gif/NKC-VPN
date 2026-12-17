@@ -188,6 +188,59 @@ else
   echo "pas de fichier $api_env"
 fi
 
+section "Limite de débit (nkc-tc, tc, marques)"
+if systemctl cat nkc-tc.service >/dev/null 2>&1; then
+  echo "nkc-tc : $(systemctl is-active nkc-tc) ; démarrage auto : $(systemctl is-enabled nkc-tc 2>/dev/null)"
+  systemctl cat nkc-tc.service | hide_ips
+  # Scripts lancés par le service (fichiers locaux seulement).
+  for script in $(systemctl show nkc-tc --property=ExecStart --property=ExecStartPre --property=ExecStop --value \
+      | grep -oE 'path=[^ ;]+|argv\[\]=[^;]*' | grep -oE '/[^ ;]+\.(sh|py)' | sort -u); do
+    [[ -r "$script" ]] && { echo "--- $script"; hide_ips < "$script"; }
+  done
+else
+  echo "aucun service nkc-tc"
+fi
+if [[ -r "$api_env" ]]; then
+  for dev in "$(sed -n 's/^NKC_UPLINK_INTERFACE=//p' "$api_env" | tail -n 1)" "$(sed -n 's/^NKC_IFB_INTERFACE=//p' "$api_env" | tail -n 1)"; do
+    [[ -n "$dev" ]] || continue
+    echo "--- tc sur $dev"
+    tc qdisc show dev "$dev" 2>&1 | hide_ips
+    echo "classes : $(tc class show dev "$dev" 2>/dev/null | wc -l) ; filtres : $(tc filter show dev "$dev" 2>/dev/null | grep -c 'handle' || true)"
+    tc class show dev "$dev" 2>/dev/null | head -n 6
+  done
+  echo "--- tc ingress"
+  for dev in $(ip -o link show | awk -F': ' '{print $2}' | cut -d@ -f1); do
+    if [[ -n "$(tc filter show dev "$dev" ingress 2>/dev/null)" ]]; then
+      echo "$dev :"; tc filter show dev "$dev" ingress 2>/dev/null | hide_ips | head -n 12
+    fi
+  done
+fi
+echo "--- iptables mangle (règles de marque)"
+iptables -t mangle -S 2>/dev/null | grep -iE 'mark|connmark' | hide_ips | head -n 20
+echo "--- nftables (marques)"
+nft list ruleset 2>/dev/null | grep -iE 'mark' | hide_ips | head -n 20
+
+section "Compteurs de trafic Xray par compte"
+if [[ -r "$api_env" ]]; then
+  stats="$("$bin" api statsquery --server 127.0.0.1:62789 -pattern 'user>>>' 2>/dev/null || true)"
+  echo "compteurs par compte : $(grep -c '"name"' <<<"$stats" || true)"
+  grep -oE '"name": *"user>>>[^"]*' <<<"$stats" | sed -E 's/user>>>[^>]*>>>/user>>><compte>>>/' | sort | uniq -c | head
+fi
+python3 - "$XUI_DB" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+row = db.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'").fetchone()
+if not row:
+    print("modèle Xray de 3x-ui : valeur par défaut (non modifiée)")
+else:
+    config = json.loads(row[0])
+    print("policy :", json.dumps(config.get("policy", {}), sort_keys=True))
+    print("stats :", "présent" if "stats" in config else "absent")
+    print("routing : %d règle(s) ; outbounds : %s" % (
+        len(config.get("routing", {}).get("rules", [])),
+        [o.get("tag") for o in config.get("outbounds", [])]))
+PY
+
 section "Pare-feu"
 if command -v ufw >/dev/null; then ufw status | head -n 1; else echo "ufw absent"; fi
 
