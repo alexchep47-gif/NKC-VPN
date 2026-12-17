@@ -142,10 +142,12 @@ class NkcVpnService : VpnService() {
             // server's own name would go through the tunnel that needs the answer.
             val serverAddress = resolveServer(profile.optString("serverHost").trim())
             checkServerAcceptsAccount(profile, serverAddress)
+            Log.i(TAG, "step: server accepted the account")
             abortIfStopped()
 
             val descriptor = openTun()
             tunnel = descriptor
+            Log.i(TAG, "step: TUN established")
             val started = invoke(
                 "runXray",
                 JSONObject().put("xrayJson", XrayConfig.tunnel(profile, serverAddress, descriptor.fd))
@@ -154,8 +156,10 @@ class NkcVpnService : VpnService() {
                 throw TunnelException("Le moteur VPN a refusé la configuration : ${errorOf(started)}")
             }
             xrayStarted = true
+            Log.i(TAG, "step: Xray running")
             abortIfStopped()
             checkInternetThroughTunnel()
+            Log.i(TAG, "step: Internet reachable through the tunnel")
 
             currentState = "connected"
             getSystemService(NotificationManager::class.java)
@@ -291,7 +295,9 @@ class NkcVpnService : VpnService() {
     private fun stopTunnelInternal() {
         if (xrayStarted) {
             try {
+                Log.i(TAG, "step: stopping Xray")
                 invoke("stopXray")
+                Log.i(TAG, "step: Xray stopped")
             } catch (error: Exception) {
                 // Do not log configuration, UUID, or libXray response text.
                 Log.w(TAG, "stopXray failed (${error.javaClass.simpleName})")

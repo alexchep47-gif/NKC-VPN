@@ -5,6 +5,7 @@ import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Base64
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -13,7 +14,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 
 /**
@@ -32,6 +35,10 @@ class TunnelTest {
             )
         )
     )
+
+    /** A stuck step fails the test with its stack instead of hanging the job. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(240)
 
     @Before
     fun allowVpn() {
@@ -53,7 +60,9 @@ class TunnelTest {
             assertEquals("attempt $attempt: ${NkcVpnService.lastErrorDetail}", "connected", NkcVpnService.currentState)
             assertTrue("The VPN is not the active network", vpnIsActive())
             // Another application (the shell) must reach the Internet too, DNS included.
+            Log.i("TestRunner", "attempt $attempt: fetching from another app")
             assertEquals("204", fetchFromAnotherApp("http://connectivitycheck.gstatic.com/generate_204"))
+            Log.i("TestRunner", "attempt $attempt: stopping the tunnel")
             NkcVpnService.stop(context)
             assertTrue("The tunnel did not stop", waitFor(15) { NkcVpnService.currentState == "disconnected" })
             assertTrue("The VPN network survived", waitFor(15) { !vpnIsActive() })

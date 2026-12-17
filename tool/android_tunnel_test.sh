@@ -7,11 +7,18 @@ xray="$1"
 work="$(mktemp -d)"
 python -m server.integration_real_xray "$xray" --serve "$work/profile.json" &
 server=$!
+# Logcat is captured from the start: if adb or the device stops answering,
+# what was written before is still available.
+adb logcat -c || true
+adb logcat -v time 'NkcVpnService:*' 'GoLog:*' 'AndroidRuntime:E' 'TestRunner:*' '*:S' > "$work/logcat.txt" 2>&1 &
+logcat=$!
 finish() {
   status=$?
   if [[ $status -ne 0 ]]; then
-    adb logcat -d -s 'NkcVpnService:*' 'GoLog:*' 'AndroidRuntime:E' 'TestRunner:*' | tail -n 120 || true
+    echo "----- Android log (app, Xray, test runner) -----"
+    tail -n 200 "$work/logcat.txt" || true
   fi
+  kill "$logcat" 2>/dev/null || true
   kill "$server" 2>/dev/null || true
   wait "$server" 2>/dev/null || true
   rm -rf "$work"
@@ -25,7 +32,8 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 profile="$(base64 -w0 "$work/profile.json" | tr '+/' '-_')"
-(cd android && ./gradlew :app:connectedDebugAndroidTest --console=plain \
+# A hung test must still end, so that the log above is printed.
+(cd android && timeout --signal=INT --kill-after=30s 15m ./gradlew :app:connectedDebugAndroidTest --console=plain \
   -Ptarget-platform=android-x64 \
   "-Pandroid.testInstrumentationRunnerArguments.profile=$profile")
 
