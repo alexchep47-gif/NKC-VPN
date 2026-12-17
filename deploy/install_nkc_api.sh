@@ -173,10 +173,13 @@ else
     || die "nginx ne répond pas en TLS 1.3 pour ${REALITY_SNI} : Reality ne peut pas l'imiter."
   REALITY_DEST="127.0.0.1:443"
   keys="$("$XRAY_BIN" x25519)"
-  # Deux formats selon la version de Xray : « Private key: » ou « PrivateKey: ».
-  private_key="$(sed -nE 's/^Private ?[Kk]ey: *//p' <<<"$keys" | head -n 1)"
-  REALITY_PUBLIC_KEY="$(sed -nE 's/^(Public ?[Kk]ey|Password): *//p' <<<"$keys" | head -n 1)"
+  # Formats selon la version de Xray : « Private key: / Public key: » (anciennes),
+  # « PrivateKey: / Password: » puis « PrivateKey: / Password (PublicKey): » (récentes).
+  private_key="$(sed -nE 's/^Private ?[Kk]ey: *//p' <<<"$keys" | tr -d '\r' | head -n 1)"
+  REALITY_PUBLIC_KEY="$(sed -nE 's/^(Public ?[Kk]ey|Password( \(PublicKey\))?): *//p' <<<"$keys" | tr -d '\r' | head -n 1)"
   [[ -n "$private_key" && -n "$REALITY_PUBLIC_KEY" ]] || die "génération des clés Reality impossible."
+  derived="$("$XRAY_BIN" x25519 -i "$private_key" | sed -nE 's/^(Public ?[Kk]ey|Password( \(PublicKey\))?): *//p' | tr -d '\r' | head -n 1)"
+  [[ "$derived" == "$REALITY_PUBLIC_KEY" ]] || die "clés Reality incohérentes : rien n'a été modifié."
   REALITY_SHORT_ID="$(openssl rand -hex 8)"
 
   cp -a "$XUI_DB" "$BACKUP/x-ui.db"
