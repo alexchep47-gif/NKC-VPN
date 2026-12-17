@@ -16,12 +16,16 @@ finish() {
   status=$?
   if [[ $status -ne 0 ]]; then
     echo "----- Android log (app, Xray, test runner) -----"
-    tail -n 200 "$work/logcat.txt" || true
+    grep -E 'NkcVpnService|TestRunner' "$work/logcat.txt" | grep -v 'TestRunner.*diagnosis' | tail -n 120 || true
+    echo "(full log: artifact android-tunnel-report, logcat.txt)"
   else
     echo "----- Steps seen on the phone -----"
     grep -iE 'NkcVpnService|TestRunner.*(attempt|another app|diagnosis)|dns' "$work/logcat.txt" || true
   fi
   kill "$logcat" 2>/dev/null || true
+  # The whole log goes with the test report artifact.
+  mkdir -p build/app/reports/androidTests
+  cp "$work/logcat.txt" build/app/reports/androidTests/logcat.txt 2>/dev/null || true
   kill "$server" 2>/dev/null || true
   wait "$server" 2>/dev/null || true
   rm -rf "$work"

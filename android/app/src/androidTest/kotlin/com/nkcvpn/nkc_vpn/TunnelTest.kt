@@ -75,6 +75,7 @@ class TunnelTest {
                 tries++
             }
             Log.i("TestRunner", "attempt $attempt: another app was through after ${System.currentTimeMillis() - since} ms")
+            if (!(status.startsWith("HTTP/") && " 204" in status)) diagnose()
             assertTrue("attempt $attempt: another app got '$status'", status.startsWith("HTTP/") && " 204" in status)
             Log.i("TestRunner", "attempt $attempt: stopping the tunnel")
             NkcVpnService.stop(context)
@@ -135,6 +136,22 @@ class TunnelTest {
         )
         (out + "\n" + err).lines().filter { it.isNotBlank() }
             .forEach { Log.i("TestRunner", "attempt $attempt probe: ${it.take(300)}") }
+    }
+
+    /** What Android itself says about networks, routes and DNS while other apps are cut off. */
+    private fun diagnose() {
+        val (out, err) = shellScript(
+            """
+            echo "ip literal: ${'$'}(printf 'GET / HTTP/1.0\r\nHost: 1.1.1.1\r\n\r\n' | timeout 10 nc 1.1.1.1 80 | head -n 1)"
+            echo "--- ip rule"; ip rule 2>&1 | head -n 60
+            echo "--- routes"; ip route show table all 2>&1 | grep -E 'tun|default' | head -n 40
+            echo "--- connectivity"; dumpsys connectivity 2>&1 | head -n 250
+            echo "--- dnsresolver"; dumpsys dnsresolver 2>&1 | head -n 150
+            """.trimIndent(),
+            seconds = 60,
+        )
+        (out + "\n" + err).lines().filter { it.isNotBlank() }
+            .forEach { Log.i("TestRunner", "diagnosis: ${it.take(400)}") }
     }
 
     private fun shell(command: String): String =
