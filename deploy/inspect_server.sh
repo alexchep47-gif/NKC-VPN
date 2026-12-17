@@ -182,7 +182,7 @@ if [[ -r "$api_env" ]]; then
   in_xray="$("$bin" api inbounduser --server 127.0.0.1:62789 --tag "$tag" 2>/dev/null | grep -c '"email"' || true)"
   echo "inbound $tag : $in_xray compte(s) dans Xray"
   if [[ -r "$db" ]]; then
-    echo "base de l'API : $(sqlite3 -readonly "$db" "SELECT count(*) FROM tokens;" 2>/dev/null) jeton(s), dont $(sqlite3 -readonly "$db" "SELECT count(*) FROM tokens WHERE xray_uuid IS NOT NULL AND xray_uuid != '';" 2>/dev/null) avec un compte Xray"
+    echo "base de l'API : $(sqlite3 -readonly "$db" "SELECT count(*) FROM tokens;" 2>/dev/null) jeton(s), dont $(sqlite3 -readonly "$db" "SELECT count(*) FROM tokens WHERE xray_uuid IS NOT NULL AND xray_uuid != '';" 2>/dev/null) avec un compte Xray, dont $(sqlite3 -readonly "$db" "SELECT count(*) FROM tokens WHERE xray_email IS NOT NULL AND xray_active=1;" 2>/dev/null) actif(s)"
   fi
 else
   echo "pas de fichier $api_env"
