@@ -45,13 +45,13 @@ internal object XrayConfig {
                         .put("settings", JSONObject().put("name", "tun0").put("mtu", MTU))
                 )
             )
-            // The phone's DNS questions (port 53, usually UDP) are answered by Xray
-            // itself, which asks over TCP through the server. Relaying them as UDP
-            // left other apps without any answer after a reconnection.
+            // The phone's DNS questions (port 53) are answered by Xray itself, which asks
+            // over DNS-over-HTTPS through the server: one lasting connection instead of
+            // one per question, which public resolvers end up throttling.
             .put(
                 "dns",
                 JSONObject()
-                    .put("servers", JSONArray().put("tcp://1.1.1.1").put("tcp://8.8.8.8"))
+                    .put("servers", JSONArray().put("https://1.1.1.1/dns-query").put("https://8.8.8.8/dns-query"))
                     // The tunnel routes IPv4 only: an IPv6 answer would lead nowhere.
                     .put("queryStrategy", "UseIPv4")
             )
