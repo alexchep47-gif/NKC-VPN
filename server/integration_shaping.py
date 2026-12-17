@@ -93,17 +93,19 @@ def measure(direction: str, proxy: bool) -> float:
     base = f"http://{INTERNET}:{HTTP_PORT}"
     if direction == "download":
         command = ["curl", "--silent", "--fail", "--max-time", "120", *route,
-                   "--output", "/dev/null", "--write-out", "%{speed_download}", f"{base}/bytes/{DOWNLOAD_BYTES}"]
-        payload = None
+                   "--output", "/dev/null", "--write-out", "%{time_total}", f"{base}/bytes/{DOWNLOAD_BYTES}"]
+        payload, size = None, DOWNLOAD_BYTES
     else:
         command = ["curl", "--silent", "--fail", "--max-time", "120", *route, "--upload-file", "-",
-                   "--output", "/dev/null", "--write-out", "%{speed_upload}", f"{base}/upload"]
-        payload = b"y" * UPLOAD_BYTES
+                   "--output", "/dev/null", "--write-out", "%{time_total}", f"{base}/upload"]
+        payload, size = b"y" * UPLOAD_BYTES, UPLOAD_BYTES
     result = subprocess.run(command, input=payload, capture_output=True, check=False)
     if result.returncode != 0:
         print(f"ECHEC transfert {direction} (curl {result.returncode})", flush=True)
         raise SystemExit(1)
-    mbps = float(result.stdout) * 8 / 1_000_000
+    # Time until the far end answered: buffers on the way cannot shorten it, the far end
+    # only answers an upload once every byte has arrived.
+    mbps = size * 8 / float(result.stdout) / 1_000_000
     print(f"      {direction:8} {'tunnel' if proxy else 'direct'} : {mbps:7.2f} Mbit/s", flush=True)
     return mbps
 
