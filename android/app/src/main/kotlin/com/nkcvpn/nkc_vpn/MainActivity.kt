@@ -1,8 +1,12 @@
 package com.nkcvpn.nkc_vpn
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.TrafficStats
 import android.net.VpnService
+import android.os.Process
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -11,6 +15,7 @@ import org.json.JSONObject
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "nkc.vpn/permissions"
+        private const val SHARE_CHANNEL = "nkc.vpn/share"
         private const val REQUEST_VPN_PERMISSION = 4101
     }
 
@@ -29,10 +34,37 @@ class MainActivity : FlutterActivity() {
                     }
                     "tunnelState" -> result.success(NkcVpnService.currentState)
                     "tunnelError" -> result.success(NkcVpnService.lastErrorDetail)
+                    // The tunnel's sockets belong to this app, so its counters are the tunnel's.
+                    "trafficBytes" -> result.success(
+                        listOf(
+                            TrafficStats.getUidRxBytes(Process.myUid()),
+                            TrafficStats.getUidTxBytes(Process.myUid()),
+                        )
+                    )
+                    else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "openHotspotSettings" -> result.success(openHotspotSettings())
                     else -> result.notImplemented()
                 }
             }
     }
+
+    /** The hotspot screen has no public action on every phone: fall back to network settings. */
+    private fun openHotspotSettings(): Boolean =
+        listOf("android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS).any { action ->
+            try {
+                startActivity(Intent(action))
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
 
     private fun requestVpnPermission(result: MethodChannel.Result) {
         if (pendingVpnPermissionResult != null) {

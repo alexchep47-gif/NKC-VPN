@@ -34,6 +34,7 @@ class S {
   static String get admin => isEn ? 'Admin' : 'Admin';
   static String get connect => isEn ? 'CONNECT' : 'CONNECTER';
   static String get disconnect => isEn ? 'DISCONNECT' : 'DÉCONNECTER';
+  static String get connecting => isEn ? 'Connecting…' : 'Connexion en cours…';
   static String get connected => isEn ? 'Connected' : 'Connecté';
   static String get disconnected => isEn ? 'Disconnected' : 'Déconnecté';
   static String get remainingGb => isEn ? 'GB left' : 'Go restants';
@@ -59,6 +60,18 @@ class S {
       ? 'ON — Wi‑Fi / HTTP 44355 / SOCKS 10808'
       : 'ON — Wi-Fi / HTTP 44355 / SOCKS 10808';
   static String get inviteFriend => isEn ? 'Invite a friend' : 'Inviter un ami';
+
+  /// Invitation publique : jamais le token du compte, qui donne accès au forfait.
+  static String invitation({required String? referralCode, required String channel}) {
+    final hasCode = referralCode != null && referralCode.isNotEmpty;
+    final code = !hasCode
+        ? ''
+        : (isEn ? ' My referral code: $referralCode.' : ' Mon code de parrainage : $referralCode.');
+    return isEn
+        ? 'Hi! Try NKC VPN — 1 GB free for 24h: https://nkc-vpn.online.$code Channel: $channel'
+        : 'Salut ! Teste NKC VPN, 1 Go offert 24 h : https://nkc-vpn.online.$code Chaîne : $channel';
+  }
+
   static String get accessDenied => isEn ? 'Access denied.' : 'Accès refusé.';
   static String get adminSpace =>
       isEn ? 'Administrator area' : 'Espace administrateur';

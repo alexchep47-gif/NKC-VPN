@@ -113,6 +113,7 @@ class ClientSessionService {
 
   String? get accessToken => _accessToken;
   Map<String, dynamic>? get entitlement => _entitlement;
+  String? get referralCode => _entitlement?['referralCode'] as String?;
 
   @visibleForTesting
   void useApiForTesting(NkcApiClient api) {

@@ -28,7 +28,8 @@ class XrayControllerTests(unittest.TestCase):
     def setUp(self):
         self.runner = FakeRunner()
         self.controller = XrayController(
-            "/opt/xray", "127.0.0.1:62789", "in-443-tcp", runner=self.runner
+            "/opt/xray", "127.0.0.1:62789", "in-443-tcp", runner=self.runner,
+            flow="xtls-rprx-vision",
         )
 
     def assert_config_call(self, command, *, append=False):
@@ -47,6 +48,7 @@ class XrayControllerTests(unittest.TestCase):
     def test_add_and_remove_vless_user_use_official_cli_syntax(self):
         secret_uuid = "12345678-secret-uuid"
         email = "acct-7@example.invalid"
+        self.runner.stdout = "Added 1 user(s) in total."
         self.controller.add_user(secret_uuid, email)
         self.assert_config_call("adu")
         added = self.runner.configs[-1][1]
@@ -54,9 +56,13 @@ class XrayControllerTests(unittest.TestCase):
         self.assertEqual(inbound["tag"], "in-443-tcp")
         self.assertEqual(inbound["protocol"], "vless")
         self.assertEqual(inbound["settings"]["clients"], [
-            {"id": secret_uuid, "email": email}
+            {"id": secret_uuid, "email": email, "flow": "xtls-rprx-vision"}
         ])
+        # Xray refuses the snippet without these two, while still exiting with 0.
+        self.assertEqual(inbound["port"], 443)
+        self.assertEqual(inbound["settings"]["decryption"], "none")
 
+        self.runner.stdout = "Removed 1 user(s) in total."
         self.controller.remove_user(email)
         argv, kwargs = self.runner.calls[-1]
         self.assertEqual(argv, [

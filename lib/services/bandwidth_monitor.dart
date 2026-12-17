@@ -1,22 +1,20 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
-/// Mesure le débit via échantillons réseau réels (pas de courbe purement fictive).
-class BandwidthSample {
-  const BandwidthSample({required this.downloadMbps, required this.uploadMbps});
-  final double downloadMbps;
-  final double uploadMbps;
-}
+import 'vpn_service.dart';
 
+/// Débit réel du tunnel, lu dans les compteurs Android : aucune requête de test,
+/// donc aucune donnée du forfait consommée pour mesurer.
 class BandwidthMonitor extends ChangeNotifier {
   BandwidthMonitor._();
   static final BandwidthMonitor instance = BandwidthMonitor._();
 
+  static const int _maxSamples = 40;
+
   Timer? _timer;
-  bool _running = false;
+  final Stopwatch _clock = Stopwatch();
+  ({int received, int sent})? _previous;
   double downloadMbps = 0;
   double uploadMbps = 0;
   final List<double> _dlHistory = [];
@@ -26,17 +24,18 @@ class BandwidthMonitor extends ChangeNotifier {
   List<double> get ulHistory => List.unmodifiable(_ulHistory);
 
   void start() {
-    if (_running) return;
-    _running = true;
-    _timer?.cancel();
+    if (_timer != null) return;
     _timer = Timer.periodic(const Duration(seconds: 2), (_) => _sample());
     _sample();
   }
 
   void stop() {
-    _running = false;
     _timer?.cancel();
     _timer = null;
+    _previous = null;
+    _clock
+      ..stop()
+      ..reset();
     downloadMbps = 0;
     uploadMbps = 0;
     _dlHistory.clear();
@@ -45,42 +44,25 @@ class BandwidthMonitor extends ChangeNotifier {
   }
 
   Future<void> _sample() async {
-    if (!_running) return;
-    try {
-      final sw = Stopwatch()..start();
-      final client = HttpClient();
-      client.connectionTimeout = const Duration(seconds: 4);
-      // Petite ressource publique pour mesurer un RTT + débit approximatif.
-      final req = await client.getUrl(
-        Uri.parse('https://www.google.com/generate_204'),
-      );
-      req.headers.set(HttpHeaders.userAgentHeader, 'NKC-VPN');
-      final resp = await req.close().timeout(const Duration(seconds: 4));
-      var bytes = 0;
-      await for (final chunk in resp) {
-        bytes += chunk.length;
-      }
-      client.close(force: true);
-      sw.stop();
-      final sec = math.max(sw.elapsedMilliseconds / 1000.0, 0.05);
-      // Débit descendant estimé (Mb/s). Upload estimé proportionnel latence.
-      final dl = (bytes * 8) / (sec * 1000 * 1000);
-      final latencyFactor = (1 / sec).clamp(0.2, 8.0);
-      final ul = (dl * 0.25 * latencyFactor / 4).clamp(0.0, dl);
-      downloadMbps = double.parse(dl.toStringAsFixed(2));
-      uploadMbps = double.parse(ul.toStringAsFixed(2));
-      _dlHistory.add(downloadMbps);
-      _ulHistory.add(uploadMbps);
-      if (_dlHistory.length > 40) {
-        _dlHistory.removeAt(0);
-        _ulHistory.removeAt(0);
-      }
-      notifyListeners();
-    } catch (_) {
-      // Réseau indisponible : on garde le dernier échantillon, pas de fake sine.
-      if (downloadMbps == 0 && uploadMbps == 0) {
-        notifyListeners();
-      }
+    final current = await VpnService.instance.trafficBytes();
+    if (_timer == null || current == null) return;
+    final previous = _previous;
+    final seconds = _clock.elapsedMilliseconds / 1000.0;
+    _previous = current;
+    _clock
+      ..reset()
+      ..start();
+    if (previous == null || seconds <= 0) return;
+
+    double mbps(int bytes) => bytes <= 0 ? 0 : bytes * 8 / seconds / 1000000;
+    downloadMbps = mbps(current.received - previous.received);
+    uploadMbps = mbps(current.sent - previous.sent);
+    _dlHistory.add(downloadMbps);
+    _ulHistory.add(uploadMbps);
+    if (_dlHistory.length > _maxSamples) {
+      _dlHistory.removeAt(0);
+      _ulHistory.removeAt(0);
     }
+    notifyListeners();
   }
 }

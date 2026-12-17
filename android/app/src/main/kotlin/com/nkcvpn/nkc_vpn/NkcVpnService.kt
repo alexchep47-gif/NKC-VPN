@@ -7,8 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
-import android.system.Os
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -17,7 +18,9 @@ import libXray.DialerController
 import libXray.LibXray
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.URL
 import java.util.concurrent.Executors
 
 /** Android VPN service that feeds VpnService's TUN descriptor to libXray. */
@@ -29,305 +32,310 @@ class NkcVpnService : VpnService() {
         const val CHANNEL_ID = "nkc_vpn_tunnel"
         const val NOTIFICATION_ID = 9107
 
+        private const val TAG = "NkcVpnService"
+        private const val PROBE_URL = "https://www.gstatic.com/generate_204"
+        private const val PROBE_TIMEOUT_SECONDS = 12
+        private const val INTERNET_ATTEMPTS = 3
+
         @Volatile
         var currentState: String = "disconnected"
+            private set
+
         @Volatile
         var lastErrorDetail: String? = null
-        @Volatile private var initialTunFd: Int = -1
+            private set
+
+        @Volatile
+        private var activeService: NkcVpnService? = null
+        private var controllersRegistered = false
+
+        /**
+         * Keeps Xray's own sockets out of the tunnel. libXray stores the callback
+         * for the life of the process, so it must not capture one service instance.
+         */
+        private val socketProtector = object : DialerController {
+            override fun protectFd(fd: Long): Boolean =
+                activeService?.protect(fd.toInt()) ?: false
+        }
+
+        @Synchronized
+        private fun registerControllers() {
+            if (controllersRegistered) return
+            LibXray.registerDialerController(socketProtector)
+            LibXray.registerListenerController(socketProtector)
+            controllersRegistered = true
+        }
 
         fun start(context: Context, profileJson: String) {
+            // Set before returning: the app polls the state right after this call
+            // and must not read the result of the previous attempt.
+            if (currentState != "connected") {
+                currentState = "connecting"
+                lastErrorDetail = null
+            }
             val intent = Intent(context, NkcVpnService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PROFILE, profileJson)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
                 context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            } catch (error: RuntimeException) {
+                currentState = "disconnected"
+                throw error
             }
         }
 
         fun stop(context: Context) {
+            if (currentState == "disconnected") return
             context.startService(
                 Intent(context, NkcVpnService::class.java).setAction(ACTION_STOP)
             )
         }
     }
 
+    /** Failure whose message can be shown as is to the customer. */
+    private class TunnelException(message: String) : Exception(message)
+
     private val executor = Executors.newSingleThreadExecutor()
     private var tunnel: ParcelFileDescriptor? = null
     private var xrayStarted = false
-    private var controllersRegistered = false
 
-    private val dialerController = object : DialerController {
-        override fun protectFd(fd: Long): Boolean = protect(fd.toInt())
+    @Volatile
+    private var stopRequested = false
+
+    override fun onCreate() {
+        super.onCreate()
+        activeService = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopRequested = true
                 currentState = "stopping"
                 executor.execute {
                     stopTunnelInternal()
+                    currentState = "disconnected"
                     stopSelf(startId)
                 }
             }
             ACTION_START -> {
-                lastErrorDetail = null
-                if (currentState == "connected" || currentState == "connecting") {
-                    return START_NOT_STICKY
-                }
-                startForeground(NOTIFICATION_ID, buildNotification())
-                currentState = "connecting"
-                val profile = intent.getStringExtra(EXTRA_PROFILE)
-                if (profile.isNullOrBlank()) {
-                    failAndStop(startId)
-                } else {
-                    executor.execute { startTunnel(profile, startId) }
-                }
+                startForeground(NOTIFICATION_ID, buildNotification("Connexion en cours…"))
+                stopRequested = false
+                val profile = intent.getStringExtra(EXTRA_PROFILE).orEmpty()
+                executor.execute { if (!xrayStarted) startTunnel(profile, startId) }
             }
-            else -> return START_NOT_STICKY
+            else -> stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
     private fun startTunnel(profileJson: String, startId: Int) {
+        currentState = "connecting"
         try {
             val profile = JSONObject(profileJson)
-            val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val underlyingNetwork = connectivity.activeNetwork
-                ?: throw IllegalStateException("No active underlying network")
-            val builder = Builder()
-                .setSession("NKC VPN — Xray")
-                .setUnderlyingNetworks(arrayOf(underlyingNetwork))
-                .setMtu(1420)
-                .addAddress("10.255.0.1", 32)
-                .addAddress("fd00:6e6b:63::1", 128)
-                .addRoute("0.0.0.0", 0)
-                // Android hotspot ranges. These routes keep them explicit in the
-                // VPN builder; actual tethering forwarding/NAT remains OS-controlled.
-                .addRoute("192.168.43.0", 24)
-                .addRoute("192.168.49.0", 24)
-                .addRoute("::", 0)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("2606:4700:4700::1111")
-            tunnel = builder.establish()
-                ?: throw IllegalStateException("Android did not create a TUN descriptor")
-
-            if (initialTunFd == -1) {
-                initialTunFd = tunnel!!.fd
-                Os.setenv("xray.tun.fd", initialTunFd.toString(), true)
-                Os.setenv("XRAY_TUN_FD", initialTunFd.toString(), true)
-            } else if (tunnel!!.fd != initialTunFd) {
-                Os.dup2(tunnel!!.fileDescriptor, initialTunFd)
-            }
-
             Seq.setContext(applicationContext)
-            if (!controllersRegistered) {
-                LibXray.registerDialerController(dialerController)
-                LibXray.registerListenerController(dialerController)
-                controllersRegistered = true
-            }
-            val xrayJson = buildXrayConfig(profile, initialTunFd)
-            val response = invoke("runXray", xrayJson)
-            if (!response.optBoolean("success", false)) {
-                val errDetail = response.optString("error", response.optString("message", "unknown")).take(500)
-                throw IllegalStateException("libXray rejected: $errDetail")
+            registerControllers()
+
+            // Both steps happen before the VPN exists: once it is up, resolving the
+            // server's own name would go through the tunnel that needs the answer.
+            val serverAddress = resolveServer(profile.optString("serverHost").trim())
+            checkServerAcceptsAccount(profile, serverAddress)
+            abortIfStopped()
+
+            val descriptor = openTun()
+            tunnel = descriptor
+            val started = invoke(
+                "runXray",
+                JSONObject().put("xrayJson", XrayConfig.tunnel(profile, serverAddress, descriptor.fd))
+            )
+            if (!started.optBoolean("success", false)) {
+                throw TunnelException("Le moteur VPN a refusé la configuration : ${errorOf(started)}")
             }
             xrayStarted = true
+            abortIfStopped()
+            checkInternetThroughTunnel()
 
-            var running = false
-            for (attempt in 0 until 30) {
-                Thread.sleep(200)
-                running = invoke("getXrayState").optJSONObject("data")
-                    ?.optBoolean("running", false) ?: false
-                if (running) break
-            }
-            if (!running) throw IllegalStateException("Xray did not enter running state")
             currentState = "connected"
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification("Tunnel sécurisé actif"))
         } catch (error: Exception) {
-            lastErrorDetail = "${error.javaClass.simpleName}: ${error.message ?: "unknown"}"
-            Log.e("NkcVpnService", "Tunnel startup failed ($lastErrorDetail)")
+            val stopped = stopRequested
+            if (!stopped) {
+                lastErrorDetail = when (error) {
+                    is TunnelException, is IllegalArgumentException -> error.message
+                    else -> "${error.javaClass.simpleName}: ${error.message ?: "erreur inconnue"}"
+                }
+                Log.e(TAG, "Tunnel startup failed ($lastErrorDetail)")
+            }
             stopTunnelInternal()
-            currentState = "error"
+            currentState = if (stopped) "disconnected" else "error"
             stopSelf(startId)
         }
     }
 
-    private fun buildXrayConfig(profile: JSONObject, tunFd: Int): String {
-        val host = profile.optString("serverHost").trim()
-        val port = profile.optInt("serverPort", 0)
-        val uuid = profile.optString("uuid").trim()
-        val serverName = profile.optString("serverName").trim()
-        val publicKey = profile.optString("publicKey").trim()
-        val shortId = profile.optString("shortId").trim()
-        val flow = profile.optString("flow", "xtls-rprx-vision").trim()
-        val fingerprint = profile.optString("fingerprint", "chrome").trim()
-
-        require(host.isNotEmpty() && !host.any { it.isWhitespace() })
-        require(port in 1..65535)
-        UUID.fromString(uuid)
-        require(serverName.isNotEmpty() && publicKey.isNotEmpty())
-
-        val user = JSONObject()
-            .put("id", uuid)
-            .put("encryption", "none")
-        if (flow.isNotEmpty()) user.put("flow", flow)
-
-        val reality = JSONObject()
-            .put("show", false)
-            .put("fingerprint", fingerprint.ifEmpty { "chrome" })
-            .put("serverName", serverName)
-            .put("publicKey", publicKey)
-            .put("shortId", shortId)
-            .put("spiderX", "")
-
-        val vlessOutbound = JSONObject()
-            .put("tag", "nkc-proxy")
-            .put("protocol", "vless")
-            .put(
-                "settings",
-                JSONObject().put(
-                    "vnext",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("address", host)
-                            .put("port", port)
-                            .put("users", JSONArray().put(user))
-                    )
-                )
-            )
-            .put(
-                "streamSettings",
-                JSONObject()
-                    .put("network", "raw")
-                    .put("security", "reality")
-                    .put("realitySettings", reality)
-            )
-
-        return JSONObject()
-            .put("log", JSONObject().put("loglevel", "warning"))
-            .put(
-                "dns",
-                JSONObject().put(
-                    "servers",
-                    JSONArray().put("1.1.1.1").put("8.8.8.8")
-                )
-            )
-            .put(
-                "routing",
-                JSONObject()
-                    .put("domainStrategy", "AsIs")
-                    .put(
-                        "rules",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("type", "field")
-                                .put("outboundTag", "nkc-proxy")
-                                .put("network", "tcp,udp")
-                        )
-                    )
-            )
-            .put(
-                "inbounds",
-                JSONArray().put(
-                    JSONObject()
-                        .put("tag", "nkc-tun-in")
-                        .put("protocol", "tun")
-                        .put(
-                            "settings",
-                            JSONObject().put("mtu", 1420)
-                        )
-                )
-            )
-            .put("outbounds", JSONArray().put(vlessOutbound))
-            .toString()
+    private fun abortIfStopped() {
+        if (stopRequested) throw TunnelException("Connexion annulée")
     }
 
-    private fun invoke(method: String, xrayJson: String? = null): JSONObject {
-        val envelope = JSONObject()
-            .put("apiVersion", 3)
-            .put("method", method)
-        if (xrayJson != null) {
-            filesDir.mkdirs()
-            envelope.put(
-                "payload",
-                JSONObject()
-                    .put("datDir", filesDir.absolutePath)
-                    .put("xrayJson", xrayJson)
-            )
+    /** Resolves the VPN server with the phone's normal network. */
+    private fun resolveServer(host: String): String {
+        if (host.isEmpty() || host.any { it.isWhitespace() }) {
+            throw TunnelException("Adresse du serveur VPN absente du profil.")
         }
+        val network = getSystemService(ConnectivityManager::class.java).activeNetwork
+            ?: throw TunnelException("Aucune connexion Internet. Active les données mobiles ou le Wi‑Fi.")
+        val addresses = try {
+            network.getAllByName(host)
+        } catch (_: java.net.UnknownHostException) {
+            throw TunnelException("Serveur VPN introuvable ($host). Vérifie ta connexion Internet.")
+        }
+        val address = addresses.firstOrNull { it is Inet4Address } ?: addresses.first()
+        return address.hostAddress ?: throw TunnelException("Serveur VPN introuvable ($host).")
+    }
+
+    /**
+     * Sends one real request through the server before announcing anything.
+     * Without it, an account unknown to the server looks "connected" with no Internet.
+     */
+    private fun checkServerAcceptsAccount(profile: JSONObject, serverAddress: String) {
+        val item = JSONObject()
+            .put("xrayJson", XrayConfig.probe(profile, serverAddress))
+            .put("outboundTag", XrayConfig.PROXY_TAG)
+        val response = invoke(
+            "pingBatch",
+            JSONObject()
+                .put("configs", JSONArray().put(item))
+                .put("timeout", PROBE_TIMEOUT_SECONDS)
+                .put("url", PROBE_URL)
+        )
+        if (!response.optBoolean("success", false)) {
+            throw TunnelException("Test du serveur VPN impossible : ${errorOf(response)}")
+        }
+        val result = response.optJSONObject("data")?.optJSONArray("results")?.optJSONObject(0)
+        if (result?.optBoolean("success", false) != true) {
+            val detail = result?.optString("error").orEmpty().take(200)
+            throw TunnelException("Le serveur VPN ne répond pas ou refuse ce compte. [$detail]")
+        }
+    }
+
+    private fun openTun(): ParcelFileDescriptor {
+        // IPv4 only. With no IPv6 address, route or DNS, Android blocks IPv6 for the
+        // apps: nothing leaks outside the tunnel and they fall back to IPv4 at once.
+        val builder = Builder()
+            .setSession("NKC VPN")
+            .setMtu(XrayConfig.MTU)
+            .addAddress("10.255.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer("1.1.1.1")
+            .addDnsServer("8.8.8.8")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        return builder.establish()
+            ?: throw TunnelException("Android a refusé d’ouvrir le VPN. Autorise NKC VPN puis réessaie.")
+    }
+
+    /** Confirms that DNS and HTTPS really work from the phone, through the VPN. */
+    private fun checkInternetThroughTunnel() {
+        val url = URL(PROBE_URL)
+        repeat(INTERNET_ATTEMPTS) {
+            abortIfStopped()
+            val network = waitForVpnNetwork()
+            val connection = (network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
+            try {
+                connection.connectTimeout = 8000
+                connection.readTimeout = 8000
+                connection.useCaches = false
+                if (connection.responseCode in 200..399) return
+            } catch (error: java.io.IOException) {
+                Log.w(TAG, "Internet check failed (${error.javaClass.simpleName})")
+            } finally {
+                connection.disconnect()
+            }
+            Thread.sleep(500)
+        }
+        throw TunnelException("Le serveur répond, mais Internet ne passe pas dans le tunnel.")
+    }
+
+    @Suppress("DEPRECATION") // allNetworks has no synchronous replacement.
+    private fun waitForVpnNetwork(): Network? {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        repeat(15) {
+            manager.allNetworks.firstOrNull { network ->
+                manager.getNetworkCapabilities(network)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }?.let { return it }
+            Thread.sleep(200)
+        }
+        return null
+    }
+
+    private fun invoke(method: String, payload: JSONObject? = null): JSONObject {
+        val envelope = JSONObject().put("apiVersion", 3).put("method", method)
+        if (payload != null) envelope.put("payload", payload)
         return JSONObject(LibXray.invoke(envelope.toString()))
     }
 
+    private fun errorOf(response: JSONObject): String =
+        response.optString("error").ifEmpty { "erreur inconnue" }.take(300)
+
+    @Synchronized
     private fun stopTunnelInternal() {
         if (xrayStarted) {
             try {
                 invoke("stopXray")
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Do not log configuration, UUID, or libXray response text.
+                Log.w(TAG, "stopXray failed (${error.javaClass.simpleName})")
             }
             xrayStarted = false
         }
         try {
             tunnel?.close()
-        } catch (_: Exception) {
+        } catch (_: java.io.IOException) {
             // Descriptor is also closed by Android when the service is destroyed.
         }
         tunnel = null
-        currentState = "disconnected"
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
-    private fun failAndStop(startId: Int) {
-        currentState = "error"
-        executor.execute {
-            stopTunnelInternal()
-            stopSelf(startId)
-        }
-    }
-
-    private fun buildNotification(): Notification {
+    private fun buildNotification(text: String): Notification {
         val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "NKC VPN", NotificationManager.IMPORTANCE_LOW)
-            )
-        }
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "NKC VPN", NotificationManager.IMPORTANCE_LOW)
+        )
         val openApp = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("NKC VPN")
-                .setContentText("Tunnel sécurisé en cours")
-                .setOngoing(true)
-                .setContentIntent(openApp)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("NKC VPN")
-                .setContentText("Tunnel sécurisé en cours")
-                .setOngoing(true)
-                .setContentIntent(openApp)
-                .build()
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("NKC VPN")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(openApp)
+            .build()
+    }
+
+    /** The user turned the VPN off in Android settings, or another VPN took over. */
+    override fun onRevoke() {
+        stopRequested = true
+        currentState = "stopping"
+        executor.execute {
+            stopTunnelInternal()
+            currentState = "disconnected"
+            stopSelf()
         }
     }
 
-    override fun onRevoke() {
-        currentState = "stopping"
-        executor.execute { stopTunnelInternal() }
-        super.onRevoke()
-    }
-
     override fun onDestroy() {
-        if (xrayStarted || tunnel != null) stopTunnelInternal()
-        executor.shutdownNow()
+        stopRequested = true
+        executor.shutdown()
+        if (xrayStarted || tunnel != null) {
+            stopTunnelInternal()
+            currentState = "disconnected"
+        }
+        if (activeService === this) activeService = null
         super.onDestroy()
     }
 }

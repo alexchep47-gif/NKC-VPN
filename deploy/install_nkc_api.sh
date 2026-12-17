@@ -10,13 +10,14 @@ APP_ROOT="/opt/nkc-vpn"
 VENV="$APP_ROOT/venv"
 ENV_DIR="/etc/nkc-vpn"
 ENV_FILE="$ENV_DIR/nkc-api.env"
-PUBLIC_DOMAIN="${PUBLIC_DOMAIN:-nkcvpn.duckdns.org}"
+PUBLIC_DOMAIN="${PUBLIC_DOMAIN:-api.nkc-vpn.online}"
 PUBLIC_PORT="${PUBLIC_PORT:-8443}"
 INTERNAL_HOST="127.0.0.1"
 INTERNAL_PORT="8000"
 REPO_URL="${REPO_URL:-https://github.com/alexchep47-gif/NKC-VPN.git}"
-# Commit validé indiqué dans le contexte de déploiement ; surchargeable explicitement.
-REPO_REF="${REPO_REF:-e376bf37363f55416aaff92cb2eabbb2b597797a}"
+REPO_REF="${REPO_REF:-main}"
+# Adresse que les téléphones utilisent pour le VPN (port 443).
+VPN_HOST="${VPN_HOST:-nkcvpn.nkc-vpn.online}"
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Lance ce script avec sudo ou en root." >&2
@@ -40,7 +41,6 @@ required_vars=(
   NKC_JWT_SECRET
   NKC_JWT_HOURS
   NKC_XRAY_EXECUTABLE
-  NKC_UPLINK_INTERFACE
 )
 for name in "${required_vars[@]}"; do
   if [[ -z "${!name:-}" || "${!name}" == \[* ]]; then
@@ -60,6 +60,7 @@ apt-get install -y ca-certificates curl git iproute2 python3 python3-venv python
 
 if ss -ltnH | awk '{print $4}' | grep -Eq "(:|\\])${PUBLIC_PORT}$"; then
   echo "Le port public ${PUBLIC_PORT} est déjà occupé." >&2
+  echo "Si l'API NKC est déjà installée, utilise deploy/update_nkc_api.sh." >&2
   exit 1
 fi
 
@@ -95,15 +96,15 @@ python3 -m venv "$VENV"
 cat > "$ENV_FILE" <<EOF
 NKC_DATA_DIR=/var/lib/nkc-vpn
 NKC_DATABASE_PATH=/var/lib/nkc-vpn/nkc.sqlite3
-NKC_SERVER_HOST=${PUBLIC_DOMAIN}
+NKC_SERVER_HOST=${VPN_HOST}
 NKC_SERVER_PORT=443
 NKC_REALITY_SERVER_NAME=${NKC_REALITY_SERVER_NAME}
 NKC_REALITY_PUBLIC_KEY=${NKC_REALITY_PUBLIC_KEY}
 NKC_REALITY_SHORT_ID=${NKC_REALITY_SHORT_ID}
 NKC_XRAY_FLOW=${NKC_XRAY_FLOW:-xtls-rprx-vision}
 NKC_XRAY_EXECUTABLE=${NKC_XRAY_EXECUTABLE}
-NKC_XRAY_API_ADDRESS=${NKC_XRAY_API_ADDRESS:-127.0.0.1:10085}
-NKC_XRAY_INBOUND_TAG=${NKC_XRAY_INBOUND_TAG:-nkc-vless-in}
+NKC_XRAY_API_ADDRESS=${NKC_XRAY_API_ADDRESS:-127.0.0.1:62789}
+NKC_XRAY_INBOUND_TAG=${NKC_XRAY_INBOUND_TAG:-in-443-tcp}
 NKC_ADMIN_USER=${NKC_ADMIN_USER}
 NKC_ADMIN_PASSWORD_HASH=${NKC_ADMIN_PASSWORD_HASH}
 NKC_ADMIN_USER_2=${NKC_ADMIN_USER_2:-}
@@ -111,7 +112,7 @@ NKC_ADMIN_PASSWORD_HASH_2=${NKC_ADMIN_PASSWORD_HASH_2:-}
 NKC_JWT_SECRET=${NKC_JWT_SECRET}
 NKC_JWT_HOURS=${NKC_JWT_HOURS}
 NKC_QUOTA_SYNC_SECONDS=${NKC_QUOTA_SYNC_SECONDS:-60}
-NKC_UPLINK_INTERFACE=${NKC_UPLINK_INTERFACE}
+NKC_UPLINK_INTERFACE=${NKC_UPLINK_INTERFACE:-}
 NKC_IFB_INTERFACE=${NKC_IFB_INTERFACE:-ifb-nkc}
 EOF
 chmod 0640 "$ENV_FILE"
@@ -181,8 +182,7 @@ Backend déployé.
 
 API publique : ${API_URL}
 FastAPI interne : ${INTERNAL_HOST}:${INTERNAL_PORT}
-x-ui inchangé : https://${PUBLIC_DOMAIN}:2053/panel/
-Xray inchangé : ${PUBLIC_DOMAIN}:443
+x-ui et Xray : inchangés
 
 Test session (remplace le token et l'identifiant appareil) :
 curl --fail-with-body -X POST "${API_URL}/v1/session" \\

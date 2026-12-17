@@ -4,12 +4,15 @@ import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
 import '../l10n/app_strings.dart';
+import '../services/nkc_api_client.dart';
 import '../services/settings_store.dart';
+import '../services/share_connection_service.dart';
 import '../theme/theme_controller.dart';
 import 'about_page.dart';
 import 'admin_login_dialog.dart';
 import 'admin_dashboard.dart';
 import 'language_page.dart';
+import 'partage_tab.dart';
 import 'recharge_history_page.dart';
 import 'referral_page.dart';
 import 'support_page.dart';
@@ -35,9 +38,10 @@ class _SettingsTabState extends State<SettingsTab> {
 
   Future<void> _inviteFriend() async {
     await Share.share(
-      S.isEn
-          ? 'Hi! Try NKC VPN — 1 GB FREE for 24h. My code: ${widget.token}. Channel: $kChannel'
-          : 'Salut ! Teste NKC VPN, 1 Go GRATUIT 24h. Mon code : ${widget.token}. Chaîne : $kChannel',
+      S.invitation(
+        referralCode: ClientSessionService.instance.referralCode,
+        channel: kChannel,
+      ),
     );
     await _store.recordReferral();
     if (mounted) setState(() {});
@@ -153,18 +157,19 @@ class _SettingsTabState extends State<SettingsTab> {
           Card(
             child: Column(
               children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.wifi_tethering, color: kGreen),
+                ListTile(
+                  leading: const Icon(Icons.wifi_tethering, color: kGreen),
                   title: Text(S.shareConnection),
                   subtitle: Text(
-                    _store.shareOn ? S.shareOnLabel : 'OFF',
+                    ShareConnectionService.instance.isRunning ? S.shareOnLabel : 'OFF',
                     style: TextStyle(fontSize: 12, color: muted),
                   ),
-                  value: _store.shareOn,
-                  activeColor: kGreen,
-                  onChanged: (v) async {
-                    await _store.setShare(v);
-                    setState(() {});
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => PartageTab(token: widget.token)),
+                    );
+                    if (mounted) setState(() {});
                   },
                 ),
                 const Divider(height: 1),

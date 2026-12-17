@@ -11,25 +11,56 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Query, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 TOKEN_PATTERN = re.compile(r"^NKC(?:-[A-Z0-9]{4}){6}$")
 BANDWIDTH_CHOICES = {1, 2, 5, 10, 20, 50, 100}
 BYTES_PER_GB = 1_000_000_000
 UNLIMITED_GB = 9999.0
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+# Large on purpose: mobile operators put many customers behind one address.
+SESSION_MAX_PER_MINUTE = 240
+
+_LOG = logging.getLogger(__name__)
+# Xray commands of one account must not interleave between a request and the worker.
+_PROVISION_LOCK = threading.Lock()
+
+_REFERRALS_TABLE = """
+            CREATE TABLE IF NOT EXISTS referrals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                referrer_id INTEGER NOT NULL,
+                referred_id INTEGER NOT NULL UNIQUE,
+                code TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                ip_address TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                validated_at TEXT,
+                rewarded_at TEXT,
+                FOREIGN KEY(referrer_id) REFERENCES tokens(id) ON DELETE CASCADE,
+                FOREIGN KEY(referred_id) REFERENCES tokens(id) ON DELETE CASCADE
+            );
+"""
+_REFERRALS_INDEXES = """
+            CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
+            CREATE INDEX IF NOT EXISTS idx_referrals_code ON referrals(code);
+"""
 
 
 class ConfigurationError(ValueError):
@@ -58,6 +89,8 @@ class Settings:
     quota_sync_seconds: int = 60
     uplink_interface: str = ""
     ifb_interface: str = "ifb-nkc"
+    require_shaping: bool = False
+    public_site_url: str = "https://nkc-vpn.online"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -96,6 +129,8 @@ class Settings:
             quota_sync_seconds=sync_seconds,
             uplink_interface=os.getenv("NKC_UPLINK_INTERFACE", "").strip(),
             ifb_interface=os.getenv("NKC_IFB_INTERFACE", "ifb-nkc").strip(),
+            require_shaping=os.getenv("NKC_REQUIRE_SHAPING", "0").strip() == "1",
+            public_site_url=os.getenv("NKC_PUBLIC_SITE_URL", "https://nkc-vpn.online").strip(),
         )
 
     def validate_profile(self) -> None:
@@ -219,6 +254,33 @@ def connect_database(path: Path) -> sqlite3.Connection:
     return connection
 
 
+def _migrate_referrals(connection: sqlite3.Connection) -> None:
+    """Create the referrals table, dropping the old one-referral-per-sponsor limit.
+
+    `code` is the sponsor's own code, so UNIQUE(referrer_id, code) made the second
+    referral of any sponsor fail.
+    """
+    existing = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='referrals'"
+    ).fetchone()
+    if existing is None or "UNIQUE(referrer_id, code)" not in existing[0]:
+        connection.executescript(_REFERRALS_TABLE + _REFERRALS_INDEXES)
+        return
+    columns = (
+        "id, referrer_id, referred_id, code, device_id, ip_address, status, "
+        "created_at, validated_at, rewarded_at"
+    )
+    connection.executescript(
+        "BEGIN IMMEDIATE;"
+        "ALTER TABLE referrals RENAME TO referrals_before_migration;"
+        + _REFERRALS_TABLE
+        + f"INSERT INTO referrals({columns}) SELECT {columns} FROM referrals_before_migration;"
+        "DROP TABLE referrals_before_migration;"
+        + _REFERRALS_INDEXES
+        + "COMMIT;"
+    )
+
+
 def initialize_database(path: Path) -> None:
     with connect_database(path) as connection:
         connection.executescript(
@@ -267,29 +329,13 @@ def initialize_database(path: Path) -> None:
                 setting_key TEXT PRIMARY KEY,
                 setting_value TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS referrals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                referrer_id INTEGER NOT NULL,
-                referred_id INTEGER NOT NULL UNIQUE,
-                code TEXT NOT NULL,
-                device_id TEXT NOT NULL,
-                ip_address TEXT,
-                status TEXT NOT NULL DEFAULT 'pending',
-                created_at TEXT NOT NULL,
-                validated_at TEXT,
-                rewarded_at TEXT,
-                FOREIGN KEY(referrer_id) REFERENCES tokens(id) ON DELETE CASCADE,
-                FOREIGN KEY(referred_id) REFERENCES tokens(id) ON DELETE CASCADE,
-                UNIQUE(referrer_id, code)
-            );
-            CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
-            CREATE INDEX IF NOT EXISTS idx_referrals_code ON referrals(code);
             """
         )
         columns = {row[1] for row in connection.execute("PRAGMA table_info(tokens)")}
         if "referral_code" not in columns:
             connection.execute("ALTER TABLE tokens ADD COLUMN referral_code TEXT")
             connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_referral_code ON tokens(referral_code)")
+        _migrate_referrals(connection)
         connection.execute(
             "INSERT OR IGNORE INTO app_settings(setting_key, setting_value) VALUES('quota_sync_seconds', ?)",
             ("60",),
@@ -337,8 +383,39 @@ class AdminSettingsRequest(BaseModel):
     quota_sync_seconds: int = Field(alias="quotaSyncSeconds", ge=10, le=3600)
 
 
-class AdminAuthError(Exception):
-    pass
+class RateLimiter:
+    """Sliding window kept in memory: the API runs as a single process."""
+
+    def __init__(self, limit: int, window_seconds: float) -> None:
+        self.limit = limit
+        self.window = window_seconds
+        self._hits: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key: str, now: float) -> list[float]:
+        return [hit for hit in self._hits.get(key, ()) if now - hit < self.window]
+
+    def check(self, key: str) -> None:
+        with self._lock:
+            if len(self._recent(key, time.monotonic())) >= self.limit:
+                raise HTTPException(status_code=429, detail="Trop de tentatives. Réessaie plus tard.")
+
+    def hit(self, key: str) -> int:
+        now = time.monotonic()
+        with self._lock:
+            if len(self._hits) > 10_000:
+                self._hits = {k: r for k in self._hits if (r := self._recent(k, now))}
+            recent = self._recent(key, now) + [now]
+            self._hits[key] = recent
+            return len(recent)
+
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 def _bearer(authorization: str | None) -> str:
@@ -394,8 +471,8 @@ def _new_referral_code(connection: sqlite3.Connection) -> str:
     raise HTTPException(status_code=503, detail="Génération du code de parrainage impossible")
 
 
-def _referral_link(code: str) -> str:
-    return f"https://nkcvpn.duckdns.org:2053/panel/?ref={code}"
+def _referral_link(site: str, code: str) -> str:
+    return f"{site.rstrip('/')}/?ref={code}"
 
 
 def _month_start() -> str:
@@ -403,7 +480,7 @@ def _month_start() -> str:
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
 
 
-def _referral_stats(connection: sqlite3.Connection, token_id: int) -> dict[str, Any]:
+def _referral_stats(connection: sqlite3.Connection, token_id: int, site: str) -> dict[str, Any]:
     row = connection.execute("SELECT referral_code FROM tokens WHERE id=?", (token_id,)).fetchone()
     code = str(row[0]) if row and row[0] else ""
     items = connection.execute(
@@ -416,7 +493,7 @@ def _referral_stats(connection: sqlite3.Connection, token_id: int) -> dict[str, 
     ).fetchone()[0]
     return {
         "code": code,
-        "link": _referral_link(code) if code else None,
+        "link": _referral_link(site, code) if code else None,
         "total": len(items),
         "active": sum(1 for item in items if item["status"] in ("validated", "rewarded")),
         "rewardsDays": int(rewarded_month) * 2,
@@ -464,22 +541,97 @@ def _rule_tags(email: str) -> tuple[str, str]:
     return f"nkc-rule-{suffix}", f"nkc-out-{suffix}"
 
 
+def _apply_shaping(settings: Settings, shaper: Any, mark: int, rate: float) -> bool:
+    """Apply the plan's speed limit; returns False when the VPS cannot enforce it.
+
+    A paying customer without a speed limit is preferable to no service, unless
+    NKC_REQUIRE_SHAPING=1 says otherwise.
+    """
+    if shaper is None:
+        if settings.require_shaping:
+            raise ConfigurationError("Limiteur de débit serveur non configuré")
+        return False
+    try:
+        shaper.apply(mark, rate)
+        return True
+    except Exception as exc:
+        if settings.require_shaping:
+            raise
+        _LOG.warning("Speed limit not applied (%s); account served without it", type(exc).__name__)
+        return False
+
+
+def _remove_from_xray(email: str, xray: Any) -> None:
+    rule_tag, outbound_tag = _rule_tags(email)
+    xray.remove_user(email)
+    xray.remove_routing_rule(rule_tag)
+    xray.remove_outbound(outbound_tag)
+
+
+def _provision(row: sqlite3.Row, settings: Settings, xray: Any, shaper: Any) -> bool:
+    """Admit one account in Xray from a clean slate; returns whether it is speed limited."""
+    email = str(row["xray_email"])
+    mark = int(row["xray_mark"])
+    rule_tag, outbound_tag = _rule_tags(email)
+    # Leftovers of an earlier attempt would make the additions below fail.
+    _remove_from_xray(email, xray)
+    limited = False
+    try:
+        # Route and speed limit come first: the user is admitted last.
+        if shaper is not None:
+            xray.add_outbound(outbound_tag, mark)
+            xray.add_routing_rule(rule_tag, email, outbound_tag)
+        limited = _apply_shaping(settings, shaper, mark, float(row["bandwidth_mbps"] or 0))
+        xray.add_user(str(row["xray_uuid"]), email)
+    except Exception:
+        try:
+            _remove_from_xray(email, xray)
+            if limited:
+                shaper.remove(mark)
+        except Exception:
+            _LOG.error("Xray rollback incomplete")
+        raise
+    return limited
+
+
 def _deprovision(row: sqlite3.Row, xray: Any, shaper: Any) -> bool:
     if not row["xray_active"]:
         return True
-    email = str(row["xray_email"] or "")
-    mark = int(row["xray_mark"] or 0)
-    rule_tag, outbound_tag = _rule_tags(email)
     try:
-        xray.remove_user(email)
-        xray.remove_routing_rule(rule_tag)
-        xray.remove_outbound(outbound_tag)
-        if shaper is not None:
-            shaper.remove(mark)
-        return True
+        _remove_from_xray(str(row["xray_email"] or ""), xray)
     except Exception:
         # Do not include command output, UUID or token in logs/responses.
         return False
+    if shaper is not None:
+        try:
+            shaper.remove(int(row["xray_mark"] or 0))
+        except Exception as exc:
+            # The account is already out of Xray: a stale class blocks nothing.
+            _LOG.warning("Speed limit not removed (%s)", type(exc).__name__)
+    return True
+
+
+def _reconcile(rows: list[sqlite3.Row], settings: Settings, xray: Any, shaper: Any) -> None:
+    """Re-admit accounts Xray forgot: it loses API-added users at every restart."""
+    if not rows:
+        return
+    with _PROVISION_LOCK:
+        try:
+            known = xray.list_users()
+        except Exception as exc:
+            _LOG.warning("Xray user list unavailable (%s)", type(exc).__name__)
+            return
+        restored = 0
+        for row in rows:
+            if row["xray_email"] in known:
+                continue
+            try:
+                _provision(row, settings, xray, shaper)
+                restored += 1
+            except Exception as exc:
+                _LOG.error("Account not restored in Xray (%s)", type(exc).__name__)
+        if restored:
+            _LOG.info("%d account(s) restored in Xray", restored)
 
 
 def _sync_usage(settings: Settings, database: Path, xray: Any, shaper: Any) -> None:
@@ -487,13 +639,18 @@ def _sync_usage(settings: Settings, database: Path, xray: Any, shaper: Any) -> N
         return
     with connect_database(database) as connection:
         rows = connection.execute(
-            "SELECT * FROM tokens WHERE xray_email IS NOT NULL ORDER BY id"
+            "SELECT * FROM tokens WHERE xray_email IS NOT NULL AND xray_active=1 ORDER BY id"
         ).fetchall()
-    active = [row for row in rows if row["xray_active"] and row["xray_email"]]
-    counters: dict[str, int] = {}
-    if active:
+    if not rows:
+        return
+    counters: dict[str, int] | None = None
+    try:
         counters = xray.query_stats("user>>>")
+    except Exception as exc:
+        # Expired and revoked accounts must still be cut off below.
+        _LOG.warning("Xray counters unavailable (%s)", type(exc).__name__)
     to_disable: list[sqlite3.Row] = []
+    to_keep: list[sqlite3.Row] = []
     now = datetime.now(timezone.utc).isoformat()
     with connect_database(database) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -501,38 +658,39 @@ def _sync_usage(settings: Settings, database: Path, xray: Any, shaper: Any) -> N
             row = connection.execute(
                 "SELECT * FROM tokens WHERE id=?", (old["id"],)
             ).fetchone()
-            if row is None:
+            if row is None or not row["xray_active"] or not row["xray_email"]:
                 continue
-            if not row["xray_active"] or not row["xray_email"]:
-                continue
-            prefix = f"user>>>{row['xray_email']}>>>traffic>>>"
-            up = max(int(counters.get(prefix + "uplink", 0)), 0)
-            down = max(int(counters.get(prefix + "downlink", 0)), 0)
-            previous_up = int(row["last_uplink_bytes"] or 0)
-            previous_down = int(row["last_downlink_bytes"] or 0)
-            # Counter decrease means the Xray process restarted; count its new value.
-            up_delta = up - previous_up if up >= previous_up else up
-            down_delta = down - previous_down if down >= previous_down else down
-            delta = up_delta + down_delta
-            used = float(row["used_gb"]) + delta / BYTES_PER_GB
-            connection.execute(
-                "UPDATE tokens SET last_uplink_bytes=?, last_downlink_bytes=?, used_gb=? WHERE id=?",
-                (up, down, used, row["id"]),
-            )
-            if delta > 0:
+            if counters is not None:
+                prefix = f"user>>>{row['xray_email']}>>>traffic>>>"
+                up = max(int(counters.get(prefix + "uplink", 0)), 0)
+                down = max(int(counters.get(prefix + "downlink", 0)), 0)
+                previous_up = int(row["last_uplink_bytes"] or 0)
+                previous_down = int(row["last_downlink_bytes"] or 0)
+                # Counter decrease means the Xray process restarted; count its new value.
+                up_delta = up - previous_up if up >= previous_up else up
+                down_delta = down - previous_down if down >= previous_down else down
+                delta = up_delta + down_delta
+                used = float(row["used_gb"]) + delta / BYTES_PER_GB
                 connection.execute(
-                    "INSERT INTO usage_events(token_digest, upload_bytes, download_bytes, created_at) VALUES(?, ?, ?, ?)",
-                    (row["token_digest"], up_delta, down_delta, now),
+                    "UPDATE tokens SET last_uplink_bytes=?, last_downlink_bytes=?, used_gb=? WHERE id=?",
+                    (up, down, used, row["id"]),
                 )
+                if delta > 0:
+                    connection.execute(
+                        "INSERT INTO usage_events(token_digest, upload_bytes, download_bytes, created_at) VALUES(?, ?, ?, ?)",
+                        (row["token_digest"], up_delta, down_delta, now),
+                    )
             updated = connection.execute(
                 "SELECT * FROM tokens WHERE id=?", (row["id"],)
             ).fetchone()
-            if _status(updated) != "active":
-                to_disable.append(updated)
+            (to_keep if _status(updated) == "active" else to_disable).append(updated)
     for row in to_disable:
-        if _deprovision(row, xray, shaper):
+        with _PROVISION_LOCK:
+            removed = _deprovision(row, xray, shaper)
+        if removed:
             with connect_database(database) as connection:
                 connection.execute("UPDATE tokens SET xray_active=0 WHERE id=?", (row["id"],))
+    _reconcile(to_keep, settings, xray, shaper)
 
 
 def _quota_sync_seconds(database: Path, default: int) -> int:
@@ -566,9 +724,9 @@ async def _usage_worker(settings: Settings, database: Path, xray: Any, shaper: A
             await asyncio.to_thread(_sync_usage, settings, database, xray, shaper)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            # Avoid emitting any Xray output, UUID, or client token.
-            pass
+        except Exception as exc:
+            # Type only: never emit Xray output, UUID, or client token.
+            _LOG.error("Usage synchronisation failed (%s)", type(exc).__name__)
         await asyncio.sleep(_quota_sync_seconds(database, settings.quota_sync_seconds))
 
 
@@ -589,6 +747,7 @@ def create_app(
             executable=current.xray_executable,
             api_address=current.xray_api_address,
             inbound_tag=current.xray_inbound_tag,
+            flow=current.xray_flow,
         )
     if traffic_shaper is None and current.uplink_interface:
         from .traffic_shaper import LinuxTrafficShaper
@@ -625,6 +784,8 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = current
+    login_failures = RateLimiter(LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECONDS)
+    session_requests = RateLimiter(SESSION_MAX_PER_MINUTE, 60)
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -635,7 +796,10 @@ def create_app(
         }
 
     @app.post("/v1/session")
-    def client_session(body: ClientSessionRequest) -> dict[str, Any]:
+    def client_session(body: ClientSessionRequest, request: Request) -> dict[str, Any]:
+        address = _client_ip(request)
+        session_requests.check(address)
+        session_requests.hit(address)
         if len(current.jwt_secret) < 32:
             raise HTTPException(status_code=503, detail="API client non configurée")
         try:
@@ -759,13 +923,13 @@ def create_app(
     def referral_stats(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         _, _, row = _client_identity(current, current.database_path, authorization)
         with connect_database(current.database_path) as connection:
-            return {"ok": True, **_referral_stats(connection, int(row["id"]))}
+            return {"ok": True, **_referral_stats(connection, int(row["id"]), current.public_site_url)}
 
     @app.get("/api/referral/history")
     def referral_history(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         _, _, row = _client_identity(current, current.database_path, authorization)
         with connect_database(current.database_path) as connection:
-            stats = _referral_stats(connection, int(row["id"]))
+            stats = _referral_stats(connection, int(row["id"]), current.public_site_url)
         return {"ok": True, "items": stats["history"]}
 
     @app.post("/v1/profile")
@@ -780,8 +944,6 @@ def create_app(
             raise HTTPException(status_code=503, detail="Profil Xray non configuré") from exc
         if xray_controller is None:
             raise HTTPException(status_code=503, detail="Moteur Xray indisponible")
-        if traffic_shaper is None:
-            raise HTTPException(status_code=503, detail="Limiteur de débit serveur non configuré")
 
         with connect_database(current.database_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -799,36 +961,20 @@ def create_app(
             mark = int(locked["xray_mark"])
             if not 1 <= mark <= 65534:
                 raise HTTPException(status_code=503, detail="Capacité de comptes dépassée")
-            email = str(locked["xray_email"])
-            xray_uuid = str(locked["xray_uuid"])
-            bandwidth = float(locked["bandwidth_mbps"] or 0)
-            active = bool(locked["xray_active"])
-            row_id = int(locked["id"])
 
-        rule_tag, outbound_tag = _rule_tags(email)
-        rollback: list[Callable[[], Any]] = []
         try:
-            if active:
-                traffic_shaper.apply(mark, bandwidth)
-            else:
-                # Configure the marked egress route and shaping before admitting the user.
-                rollback.append(lambda: xray_controller.remove_outbound(outbound_tag))
-                xray_controller.add_outbound(outbound_tag, mark)
-                rollback.append(lambda: xray_controller.remove_routing_rule(rule_tag))
-                xray_controller.add_routing_rule(rule_tag, email, outbound_tag)
-                rollback.append(lambda: traffic_shaper.remove(mark))
-                traffic_shaper.apply(mark, bandwidth)
-                rollback.append(lambda: xray_controller.remove_user(email))
-                xray_controller.add_user(xray_uuid, email)
+            with _PROVISION_LOCK:
+                # The database may say "active" while a restarted Xray forgot the account.
+                if locked["xray_active"] and locked["xray_email"] in xray_controller.list_users():
+                    limited = _apply_shaping(
+                        current, traffic_shaper, mark, float(locked["bandwidth_mbps"] or 0)
+                    )
+                else:
+                    limited = _provision(locked, current, xray_controller, traffic_shaper)
                 with connect_database(current.database_path) as connection:
-                    connection.execute("UPDATE tokens SET xray_active=1 WHERE id=?", (row_id,))
+                    connection.execute("UPDATE tokens SET xray_active=1 WHERE id=?", (locked["id"],))
         except Exception as exc:
-            if not active:
-                for cleanup in reversed(rollback):
-                    try:
-                        cleanup()
-                    except Exception:
-                        pass
+            _LOG.error("Provisioning failed (%s)", type(exc).__name__)
             raise HTTPException(status_code=503, detail="Provisionnement Xray indisponible") from None
 
         return {
@@ -837,7 +983,7 @@ def create_app(
                 "protocol": "vless",
                 "serverHost": current.server_host,
                 "serverPort": current.server_port,
-                "uuid": xray_uuid,
+                "uuid": str(locked["xray_uuid"]),
                 "flow": current.xray_flow,
                 "security": "reality",
                 "serverName": current.server_name,
@@ -848,11 +994,14 @@ def create_app(
                 "allowInsecure": False,
                 "expiresAt": row["expires_at"],
             },
+            "bandwidthLimited": limited,
             "entitlement": entitlement,
         }
 
     @app.post("/admin/login")
-    def admin_login(body: AdminLoginRequest) -> dict[str, Any]:
+    def admin_login(body: AdminLoginRequest, request: Request) -> dict[str, Any]:
+        attempt = f"{_client_ip(request)}|{body.username.strip().lower()}"
+        login_failures.check(attempt)
         admins = (
             (current.admin_user, current.admin_password_hash),
             (current.admin_user_2, current.admin_password_hash_2),
@@ -871,7 +1020,10 @@ def create_app(
             None,
         )
         if admin_username is None:
+            failures = login_failures.hit(attempt)
+            _LOG.warning("Admin login refused from %s (%d)", _client_ip(request), failures)
             raise HTTPException(status_code=401, detail="Identifiants invalides")
+        login_failures.clear(attempt)
         return {
             "ok": True,
             "accessToken": issue_jwt(admin_username, "admin", current),
@@ -962,9 +1114,9 @@ def create_app(
             if saved is None or saved["token_fingerprint"] != fingerprint:
                 raise HTTPException(status_code=500, detail="Token non retrouvé après activation")
             _audit(connection, admin, "activate", fingerprint)
-        if saved["xray_active"] and traffic_shaper is not None:
+        if saved["xray_active"]:
             try:
-                traffic_shaper.apply(int(saved["xray_mark"]), float(body.bandwidth_mbps))
+                _apply_shaping(current, traffic_shaper, int(saved["xray_mark"]), float(body.bandwidth_mbps))
             except Exception:
                 raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
         item = _entitlement(saved)
@@ -1002,9 +1154,9 @@ def create_app(
             )
             _audit(connection, admin, "activate", row["token_fingerprint"])
             saved = connection.execute("SELECT * FROM tokens WHERE id=?", (token_id,)).fetchone()
-        if saved["xray_active"] and traffic_shaper is not None:
+        if saved["xray_active"]:
             try:
-                traffic_shaper.apply(int(saved["xray_mark"]), float(body.bandwidth_mbps))
+                _apply_shaping(current, traffic_shaper, int(saved["xray_mark"]), float(body.bandwidth_mbps))
             except Exception:
                 raise HTTPException(status_code=503, detail="Application du plafond de débit impossible") from None
         return {"ok": True, "token": _entitlement(saved)}

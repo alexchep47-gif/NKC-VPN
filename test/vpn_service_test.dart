@@ -55,4 +55,43 @@ void main() {
     expect(vpn.state, VpnState.error);
     expect(vpn.errorMessage, 'native start failure');
   });
+
+  test('shows a tunnel that was already running before the app opened', () async {
+    const channel = MethodChannel('nkc.vpn/permissions');
+    var native = 'connected';
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => native);
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+
+    final vpn = VpnService(isAndroid: true);
+    var notifications = 0;
+    vpn.addListener(() => notifications++);
+    await vpn.refreshState();
+    expect(vpn.isConnected, isTrue);
+
+    native = 'disconnected';
+    await vpn.refreshState();
+    expect(vpn.isConnected, isFalse);
+    expect(notifications, 2);
+  });
+
+  test('connects only when the native side confirms it', () async {
+    const channel = MethodChannel('nkc.vpn/permissions');
+    final states = ['connecting', 'connected'];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            channel,
+            (call) async =>
+                call.method == 'tunnelState' ? states.removeAt(0) : true);
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+
+    final vpn = VpnService(isAndroid: true);
+    expect(await vpn.connect({'serverHost': 'example.invalid'}), isTrue);
+    expect(vpn.isConnected, isTrue);
+    expect(states, isEmpty);
+  });
 }

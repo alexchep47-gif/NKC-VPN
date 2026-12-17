@@ -57,6 +57,9 @@ class FakeXray:
         self._record("remove_routing_rule")
         self.rules.discard(rule_tag)
 
+    def list_users(self):
+        return set(self.users)
+
     def query_stats(self, pattern):
         self._record("query_stats")
         return dict(self.counters)
@@ -237,9 +240,9 @@ class ApiIntegrationTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["detail"], "Provisionnement Xray indisponible")
+        cleanup = ["remove_user", "remove_routing_rule", "remove_outbound"]
         self.assertEqual(self.xray.calls, [
-            "add_outbound", "add_routing_rule", "add_user",
-            "remove_user", "remove_routing_rule", "remove_outbound",
+            *cleanup, "add_outbound", "add_routing_rule", "add_user", *cleanup,
         ])
         self.assertEqual(self.shaper.calls, ["apply", "remove"])
         self.assertFalse(self.xray.outbounds)

@@ -19,8 +19,7 @@ class HomeTab extends StatefulWidget {
   State<HomeTab> createState() => _HomeTabState();
 }
 
-class _HomeTabState extends State<HomeTab> {
-  bool connected = false;
+class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   double remainingGb = 0;
   double usedGb = 0;
   double totalGb = 0;
@@ -28,14 +27,15 @@ class _HomeTabState extends State<HomeTab> {
   String? planName;
   bool hasActivePlan = false;
   bool _quotaNotified = false;
-  bool _expiredNotified = false;
   bool _apiOnline = false;
   bool _loadingEntitlement = false;
   String? _apiErrorMessage;
-  final VpnService _vpnService = VpnService();
+  final VpnService _vpnService = VpnService.instance;
   bool _vpnActionInProgress = false;
   String? _vpnStatusMessage;
   Timer? _planPoll;
+
+  bool get connected => _vpnService.isConnected;
 
   bool get _isUnlimitedPlan {
     final n = (planName ?? '').toUpperCase();
@@ -45,9 +45,33 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void initState() {
     super.initState();
-    _loadPlanState();
+    WidgetsBinding.instance.addObserver(this);
+    _vpnService.addListener(_onVpnChanged);
     BandwidthMonitor.instance.addListener(_onBw);
-    _planPoll = Timer.periodic(const Duration(seconds: 30), (_) => _loadPlanState());
+    // Le tunnel survit aux changements d’écran : on reprend son état réel.
+    if (connected) BandwidthMonitor.instance.start();
+    _refresh();
+    _planPoll = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+  }
+
+  Future<void> _refresh() async {
+    await _vpnService.refreshState();
+    await _loadPlanState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  void _onVpnChanged() {
+    if (!mounted) return;
+    if (connected) {
+      BandwidthMonitor.instance.start();
+    } else {
+      BandwidthMonitor.instance.stop();
+    }
+    setState(() {});
   }
 
   void _onBw() {
@@ -57,8 +81,10 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void dispose() {
     _planPoll?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _vpnService.removeListener(_onVpnChanged);
     BandwidthMonitor.instance.removeListener(_onBw);
-    if (connected) BandwidthMonitor.instance.stop();
+    BandwidthMonitor.instance.stop();
     super.dispose();
   }
 
@@ -79,6 +105,7 @@ class _HomeTabState extends State<HomeTab> {
       final name = entitlement['planName'] as String?;
       final active = entitlement['status'] == 'active';
       if (!mounted) return;
+      final wasActive = hasActivePlan;
       setState(() {
         _apiOnline = true;
         _apiErrorMessage = null;
@@ -89,13 +116,23 @@ class _HomeTabState extends State<HomeTab> {
         planName = name;
         hasActivePlan = active;
       });
+      if (!active && connected) {
+        // Le serveur a fermé l’accès : ne pas laisser un tunnel sans Internet.
+        await _vpnService.disconnect();
+      }
+      if (wasActive && !active) {
+        await NkcNotifications.instance.showPlanExpired();
+      }
       await _evaluateQuotaNotifications();
     } on NkcApiException catch (error) {
       if (!mounted) return;
       setState(() {
         _apiOnline = false;
         _apiErrorMessage = error.message;
-        hasActivePlan = false;
+        // Une coupure réseau ne dit rien du forfait : on garde le dernier état connu.
+        if (const {401, 403, 404, 409, 410}.contains(error.statusCode)) {
+          hasActivePlan = false;
+        }
       });
     } finally {
       _loadingEntitlement = false;
@@ -104,22 +141,6 @@ class _HomeTabState extends State<HomeTab> {
 
   Future<void> _evaluateQuotaNotifications() async {
     if (!hasActivePlan || _isUnlimitedPlan) return;
-    if (expiresAt != null) {
-      try {
-        final parts = expiresAt!.split('/');
-        if (parts.length >= 3) {
-          final d = DateTime(
-            int.parse(parts[2].split(' ').first),
-            int.parse(parts[1]),
-            int.parse(parts[0]),
-          );
-          if (d.isBefore(DateTime.now()) && !_expiredNotified) {
-            _expiredNotified = true;
-            await NkcNotifications.instance.showPlanExpired();
-          }
-        }
-      } catch (_) {}
-    }
     final tot = totalGb <= 0 ? (remainingGb + usedGb) : totalGb;
     if (tot > 0 && usedGb / tot >= 0.5 && !_quotaNotified) {
       _quotaNotified = true;
@@ -133,13 +154,7 @@ class _HomeTabState extends State<HomeTab> {
     if (connected) {
       setState(() => _vpnActionInProgress = true);
       await _vpnService.disconnect();
-      if (mounted) {
-        setState(() {
-          connected = false;
-          _vpnStatusMessage = null;
-        });
-      }
-      BandwidthMonitor.instance.stop();
+      if (mounted) setState(() => _vpnStatusMessage = null);
       await NkcNotifications.instance.showVpnStopped();
       if (mounted) setState(() => _vpnActionInProgress = false);
       return;
@@ -149,9 +164,11 @@ class _HomeTabState extends State<HomeTab> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            S.isEn
-                ? 'No active plan. Choose a plan first.'
-                : 'Ton forfait est expiré ou absent. Choisis un forfait.',
+            !_apiOnline && _apiErrorMessage != null
+                ? _apiErrorMessage!
+                : (S.isEn
+                    ? 'No active plan. Choose a plan first.'
+                    : 'Ton forfait est expiré ou absent. Choisis un forfait.'),
           ),
         ),
       );
@@ -178,20 +195,10 @@ class _HomeTabState extends State<HomeTab> {
               : 'Le tunnel Xray n’a pas pu démarrer.',
         );
       }
-      if (!mounted) return;
-      setState(() {
-        connected = true;
-        _vpnStatusMessage = null;
-      });
-      BandwidthMonitor.instance.start();
       await NkcNotifications.instance.showVpnStarted();
     } on NkcApiException catch (error) {
       if (mounted) {
-        setState(() {
-          connected = false;
-          _vpnStatusMessage = error.message;
-        });
-        BandwidthMonitor.instance.stop();
+        setState(() => _vpnStatusMessage = error.message);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
       }
     } finally {
@@ -300,7 +307,11 @@ class _HomeTabState extends State<HomeTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    connected ? S.connected : (_vpnStatusMessage ?? S.disconnected),
+                    connected
+                        ? S.connected
+                        : _vpnActionInProgress
+                            ? S.connecting
+                            : (_vpnStatusMessage ?? S.disconnected),
                     textAlign: TextAlign.center,
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: titleColor),
                   ),

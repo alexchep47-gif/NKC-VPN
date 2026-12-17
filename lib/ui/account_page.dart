@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../constants.dart';
+import '../l10n/app_strings.dart';
+import '../services/nkc_api_client.dart';
 import '../services/update_service.dart';
 import '../theme/theme_controller.dart';
 import 'admin_login_dialog.dart';
@@ -187,7 +189,10 @@ class _AccountPageState extends State<AccountPage> {
             subtitle: const Text('Ramène 5 amis qui paient : 1 Go offert, une seule fois'),
             onTap: () {
               Share.share(
-                'Salut ! Teste NKC VPN avec 1 Go offert pendant 24 h. Mon code : ${widget.token}. Utilise-le lors de ton inscription. Chaîne NKC VPN : $kChannel',
+                S.invitation(
+                  referralCode: ClientSessionService.instance.referralCode,
+                  channel: kChannel,
+                ),
               );
             },
           ),

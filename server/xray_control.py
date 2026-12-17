@@ -18,6 +18,10 @@ _EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 _LONG_OPAQUE = re.compile(r"\b[A-Za-z0-9_+/-]{48,}={0,2}\b")
 _TEMP_CONFIG = re.compile(r"/tmp/xray-api-[^\s:'\"]+")
+# `xray api adu|rmu` exit with status 0 even when nothing was changed: the only
+# reliable signal is the count they print.
+_USER_COUNT = re.compile(r"\b(?:Added|Removed)\s+(\d+)\s+user", re.IGNORECASE)
+_ADU_INBOUND_PORT = 443
 
 
 def _safe_diagnostic(stderr: Any, sensitive_values: tuple[str, ...] = ()) -> str:
@@ -73,6 +77,7 @@ class XrayController:
         inbound_tag: str,
         runner: Callable[..., Any] = subprocess.run,
         *,
+        flow: str = "",
         timeout: float = 10.0,
     ) -> None:
         if not executable or not api_address or not inbound_tag:
@@ -81,6 +86,7 @@ class XrayController:
         self.api_address = api_address
         self.inbound_tag = inbound_tag
         self.runner = runner
+        self.flow = flow
         self.timeout = timeout
 
     @staticmethod
@@ -96,24 +102,58 @@ class XrayController:
         return mark
 
     def add_user(self, uuid: str, email: str) -> None:
-        """Add a VLESS client; UUID only appears in the private temp config."""
+        """Add a VLESS client; UUID only appears in the private temp config.
+
+        Xray builds this snippet as a complete inbound before reading its users,
+        so `port` and `decryption` are mandatory although the live inbound keeps
+        its own values. The flow must equal the one sent to the app, otherwise
+        Xray refuses every connection of the account.
+        """
         self._validate_text(uuid, "uuid")
         self._validate_text(email, "email")
+        client = {"id": uuid, "email": email}
+        if self.flow:
+            client["flow"] = self.flow
         config = {"inbounds": [{
             "tag": self.inbound_tag,
+            "port": _ADU_INBOUND_PORT,
             "protocol": "vless",
-            "settings": {"clients": [{"id": uuid, "email": email}]},
+            "settings": {"clients": [client], "decryption": "none"},
         }]}
-        self._run_config_command("adu", config)
+        result = self._run_config_command("adu", config)
+        self._require_user_change("adu", result, _config_sensitive_values(config))
 
     def remove_user(self, email: str) -> None:
-        """Remove a VLESS client by its Xray email identity."""
+        """Remove a VLESS client; a client Xray no longer knows is already removed."""
         self._validate_text(email, "email")
         argv = [
             self.executable, "api", "rmu", "--server", self.api_address,
             "--tag", self.inbound_tag, email,
         ]
-        self._invoke("rmu", argv, sensitive_values=(self.inbound_tag, email))
+        sensitive = (self.inbound_tag, email)
+        result = self._invoke("rmu", argv, sensitive_values=sensitive)
+        output = self._stdout(result)
+        if re.search(rf"User {re.escape(email)} not found", output, re.IGNORECASE):
+            return
+        self._require_user_change("rmu", result, sensitive)
+
+    def list_users(self) -> set[str]:
+        """Return the emails currently known by the live inbound."""
+        argv = [
+            self.executable, "api", "inbounduser", "--server", self.api_address,
+            "--tag", self.inbound_tag,
+        ]
+        output = self._stdout(
+            self._invoke("inbounduser", argv, sensitive_values=(self.inbound_tag,))
+        ).strip()
+        if not output:
+            return set()
+        try:
+            users = json.loads(output).get("users") or []
+            return {str(user["email"]) for user in users if user.get("email")}
+        except (json.JSONDecodeError, TypeError, AttributeError, KeyError):
+            _LOG.error("Xray inbounduser failed (invalid JSON response)")
+            raise XrayCommandError("inbounduser", "invalid JSON response") from None
 
     def add_outbound(self, tag: str, mark: int) -> None:
         """Add a freedom outbound with the caller-assigned unique socket mark."""
@@ -162,9 +202,20 @@ class XrayController:
             self._stdout(self._invoke("statsquery", argv, sensitive_values=(pattern,)))
         )
 
+    def _require_user_change(
+        self, operation: str, result: Any, sensitive_values: tuple[str, ...]
+    ) -> None:
+        output = self._stdout(result)
+        count = _USER_COUNT.search(output)
+        if count is not None and int(count.group(1)) > 0:
+            return
+        diagnostic = _safe_diagnostic(output, sensitive_values) or "no confirmation"
+        _LOG.error("Xray %s changed no user (%s)", operation, diagnostic)
+        raise XrayCommandError(operation, f"no user changed; {diagnostic}")
+
     def _run_config_command(
         self, command: str, config: Mapping[str, Any], *, append: bool = False
-    ) -> None:
+    ) -> Any:
         path: str | None = None
         sensitive_values = _config_sensitive_values(config)
         try:
@@ -178,7 +229,7 @@ class XrayController:
             if append:
                 argv.append("--append")
             argv.extend(("--server", self.api_address, path))
-            self._invoke(command, argv, sensitive_values=sensitive_values)
+            return self._invoke(command, argv, sensitive_values=sensitive_values)
         except XrayCommandError:
             raise
         except Exception:
@@ -226,8 +277,8 @@ class XrayController:
     def _stdout(result: Any) -> str:
         stdout = getattr(result, "stdout", "")
         if not isinstance(stdout, str):
-            _LOG.error("Xray statsquery failed (invalid response)")
-            raise XrayCommandError("statsquery", "invalid response")
+            _LOG.error("Xray command failed (invalid response)")
+            raise XrayCommandError("api", "invalid response")
         return stdout
 
     @staticmethod
