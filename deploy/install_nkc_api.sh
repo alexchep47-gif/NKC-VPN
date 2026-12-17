@@ -239,6 +239,45 @@ PY
   echo "OK : Xray écoute sur le port $REALITY_PORT."
 fi
 
+# ---------------------------------------------------------------- 2b. limites de débit
+UPLINK="$(setting NKC_UPLINK_INTERFACE)"
+step "Limites de débit (tc)"
+if [[ -z "$UPLINK" ]]; then
+  echo "NKC_UPLINK_INTERFACE n'est pas réglé : forfaits servis sans plafond de débit."
+else
+  TC_SCRIPT=/usr/local/sbin/nkc-tc-setup.sh
+  if [[ -f "$TC_SCRIPT" ]]; then cp -a "$TC_SCRIPT" "$BACKUP/nkc-tc-setup.sh"; fi
+  install -m 0755 "$SOURCE/deploy/nkc_tc_setup.sh" "$TC_SCRIPT"
+  if ! systemctl cat nkc-tc.service >/dev/null 2>&1; then
+    cat > /etc/systemd/system/nkc-tc.service <<EOF
+[Unit]
+Description=NKC VPN Traffic Control (IFB + HTB)
+After=network-online.target
+Wants=network-online.target
+Before=${APP_NAME}.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=${TC_SCRIPT}
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable nkc-tc >/dev/null 2>&1
+  fi
+  # Lancé directement : un redémarrage du service arrêterait aussi l'API qui en dépend.
+  if ! NKC_ENV_FILE="$ENV_FILE" bash "$TC_SCRIPT"; then
+    if [[ -f "$BACKUP/nkc-tc-setup.sh" ]]; then
+      cp -a "$BACKUP/nkc-tc-setup.sh" "$TC_SCRIPT"
+      bash "$TC_SCRIPT" || true
+    fi
+    die "préparation des limites de débit impossible : ancien réglage remis, l'API n'a pas été modifiée."
+  fi
+  systemctl start nkc-tc >/dev/null 2>&1 || true
+fi
+
 # ---------------------------------------------------------------- 3. API
 step "API NKC (127.0.0.1:$API_PORT)"
 id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP_ROOT" --shell /usr/sbin/nologin "$APP_USER"
@@ -473,6 +512,13 @@ if port_busy 8443; then
   fi
 fi
 echo "Inbounds 3x-ui actifs : $(xui_query "SELECT count(*) FROM inbounds WHERE enable=1;")"
+if [[ -n "$UPLINK" ]]; then
+  sleep 3
+  limited="$(tc class show dev "$UPLINK" | grep -c 'parent 1:1 ' || true)"
+  echo "Limites de débit en place : $((limited > 0 ? limited - 1 : 0)) compte(s) (envoi et réception)"
+  grep -q 'connmark' <<<"$(tc filter show dev "$UPLINK" ingress)" \
+    || die "la redirection de réception sans marque de connexion : limites de réception inactives."
+fi
 cat <<EOF
 
 Déploiement réussi.
