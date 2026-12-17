@@ -93,7 +93,7 @@ jobs:
           clean = re.sub(r"\s", "", body)
           print(f"Forme du secret : {len(key)} caractères, {key.count(chr(10)) + 1} ligne(s)")
           print(f"  ligne END présente : {'oui' if '-----END' in key else 'NON (copie coupée)'}")
-          print(f"  corps : {len(clean)} caractères (une clé ed25519 en fait environ 400)")
+          print(f"  corps : {len(clean)} caractères (une clé ed25519 en fait de 310 à 360)")
           bad = sorted({c for c in clean if not re.match(r"[A-Za-z0-9+/=]", c)})
           print(f"  caractères étrangers : {len(bad)} sorte(s){' (' + ' '.join(hex(ord(c)) for c in bad) + ')' if bad else ''}")
           try:
@@ -101,6 +101,27 @@ jobs:
               print("  base64 : valide")
           except Exception:
               print("  base64 : INVALIDE")
+          else:
+              raw = base64.b64decode(clean)
+              magic = b"openssh-key-v1\0"
+              print(f"  format OpenSSH : {'oui' if raw.startswith(magic) else 'NON'}")
+              if raw.startswith(magic):
+                  def field(data, at):
+                      size = int.from_bytes(data[at:at + 4], "big")
+                      return data[at + 4:at + 4 + size], at + 4 + size
+                  try:
+                      cipher, at = field(raw, len(magic))
+                      kdf, at = field(raw, at)
+                      _, at = field(raw, at)
+                      count = int.from_bytes(raw[at:at + 4], "big"); at += 4
+                      public, at = field(raw, at)
+                      private, at = field(raw, at)
+                      print(f"  chiffrement : {cipher.decode()} (doit être none, sinon la clé a une phrase de passe)")
+                      print(f"  clés : {count}, type {field(public, 0)[0].decode(errors='replace')}")
+                      print(f"  section privée : {len(private)} octets, multiple de 8 : {'oui' if len(private) % 8 == 0 else 'NON (tronquée)'}")
+                      print(f"  octets en trop à la fin : {len(raw) - at}")
+                  except Exception as error:
+                      print(f"  structure illisible : {type(error).__name__}")
           PY
                 echo "::error::VPS_SSH_KEY est incomplète ou abîmée : recopie tout le fichier, de BEGIN à END";;
               *) echo "::error::VPS_SSH_KEY ne ressemble pas à une clé privée SSH (elle doit commencer par -----BEGIN)";;
