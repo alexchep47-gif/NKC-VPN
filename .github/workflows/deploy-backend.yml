@@ -248,6 +248,13 @@ jobs:
           fi
           echo "VPN OK : connexion VLESS/Reality établie depuis Internet, page reçue (HTTP 204), IP de sortie = celle du VPS."
 
+      - name: Public site still served
+        if: inputs.action != 'inspect'
+        run: |
+          code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 https://nkc-vpn.online/ || true)"
+          echo "https://nkc-vpn.online/ -> HTTP $code"
+          [[ "$code" =~ ^[23] ]] || { echo "::error::Le site nkc-vpn.online ne répond pas normalement."; exit 1; }
+
       - name: Clean up
         if: always()
         run: |

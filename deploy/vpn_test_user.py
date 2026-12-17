@@ -15,7 +15,10 @@ from __future__ import annotations
 import sys
 import uuid
 
-from server.xray_control import XrayController
+API_ROOT = "/opt/nkc-vpn"
+sys.path.insert(0, API_ROOT)  # le code de l'API installé, pas celui envoyé pour le déploiement
+
+from server.xray_control import XrayController  # noqa: E402
 
 ENV_FILE = "/etc/nkc-vpn/nkc-api.env"
 EMAIL = "nkc_deploy_e2e"
