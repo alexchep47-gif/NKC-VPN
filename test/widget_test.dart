@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +43,10 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'nkc_token': 'NKC-123456'});
     _configureApi(activePlan: false);
+    // Le côté Android ne tourne pas ici : il répond « rien » comme sur un
+    // appareil sans ANDROID_ID ni réseau connu.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('nkc.vpn/permissions'), (_) async => null);
   });
 
   testWidgets('NKC VPN app starts and shows Accueil',
