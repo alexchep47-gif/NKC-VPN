@@ -108,7 +108,9 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
-          target: google_apis
+          # Plain Android: Google services flood the emulator's NAT with reconnections
+          # when the network changes, which says nothing about the tunnel.
+          target: default
           arch: x86_64
           disable-animations: true
           script: tool/android_tunnel_test.sh "$RUNNER_TEMP/xray/xray"
