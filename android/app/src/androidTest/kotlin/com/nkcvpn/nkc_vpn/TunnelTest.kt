@@ -18,6 +18,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Opens the real tunnel of the app on a real Android system, towards a real Xray
@@ -92,12 +95,31 @@ class TunnelTest {
             ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
     }
 
+    /** HTTP status seen by the shell user, a different app from NKC VPN. */
     private fun fetchFromAnotherApp(url: String): String =
-        shell("curl --silent --max-time 20 --output /dev/null --write-out %{http_code} $url").trim()
+        shell(
+            "timeout 40 curl --silent --max-time 25 --output /dev/null --write-out %{http_code} $url",
+            seconds = 60,
+        ).trim()
 
-    private fun shell(command: String): String {
+    /**
+     * Runs a shell command and returns its output. The read happens on another
+     * thread with a deadline: a command that never closes its output must fail
+     * the test with a clear message, not hang the whole job.
+     */
+    private fun shell(command: String, seconds: Long = 30): String {
         val output = instrumentation.uiAutomation.executeShellCommand(command)
-        return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString() }
+        val stream = ParcelFileDescriptor.AutoCloseInputStream(output)
+        val reader = Executors.newSingleThreadExecutor()
+        try {
+            val text = reader.submit<String> { stream.readBytes().decodeToString() }
+            return text.get(seconds, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            throw AssertionError("Shell command did not finish within $seconds s: ${command.substringBefore(' ')}")
+        } finally {
+            stream.close()
+            reader.shutdownNow()
+        }
     }
 
     private fun waitFor(seconds: Int, condition: () -> Boolean): Boolean {
