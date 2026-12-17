@@ -18,6 +18,7 @@ import libXray.DialerController
 import libXray.LibXray
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.URL
@@ -135,6 +136,7 @@ class NkcVpnService : VpnService() {
             val profile = JSONObject(profileJson)
             Seq.setContext(applicationContext)
             registerControllers()
+            checkSocketsCanBypassTunnel()
 
             // Both steps happen before the VPN exists: once it is up, resolving the
             // server's own name would go through the tunnel that needs the answer.
@@ -175,6 +177,14 @@ class NkcVpnService : VpnService() {
 
     private fun abortIfStopped() {
         if (stopRequested) throw TunnelException("Connexion annulée")
+    }
+
+    /** Xray's own connection must stay outside the VPN; Android allows it only to the approved app. */
+    private fun checkSocketsCanBypassTunnel() {
+        val allowed = DatagramSocket().use { protect(it) }
+        if (!allowed) {
+            throw TunnelException("Android n’a pas autorisé NKC VPN. Accepte la demande de connexion VPN puis réessaie.")
+        }
     }
 
     /** Resolves the VPN server with the phone's normal network. */

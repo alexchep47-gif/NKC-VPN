@@ -2,6 +2,7 @@ package com.nkcvpn.nkc_vpn
 
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -9,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +37,7 @@ class TunnelTest {
     fun allowVpn() {
         // Stands for the customer accepting Android's VPN dialog.
         shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+        assertNull("Android still asks for the VPN consent", VpnService.prepare(context))
     }
 
     @After
