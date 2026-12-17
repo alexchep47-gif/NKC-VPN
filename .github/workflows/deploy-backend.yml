@@ -71,8 +71,17 @@ jobs:
           install -d -m 0700 ~/.ssh
           # A key pasted from a phone often loses its line breaks or gains \r: rebuild it.
           python3 - > ~/.ssh/deploy_key <<'PY'
-          import os, re, textwrap
+          import base64, binascii, os, re, textwrap
           key = os.environ["VPS_SSH_KEY"].replace("\r", "").strip()
+          # Also accepted: the whole key file encoded on one line (base64 -w0 key_file),
+          # which survives copying from a phone terminal.
+          if "-----BEGIN" not in key:
+              try:
+                  decoded = base64.b64decode(re.sub(r"\s", "", key), validate=True).decode()
+                  if "-----BEGIN" in decoded:
+                      key = decoded.strip()
+              except (binascii.Error, UnicodeDecodeError):
+                  pass
           match = re.search(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", key, re.S)
           if match:
               body = re.sub(r"\s+", "", match.group(2))
@@ -128,7 +137,8 @@ jobs:
             esac
             exit 1
           fi
-          echo "Clé privée : lisible"
+          echo "Clé privée : lisible. Empreinte (à comparer avec ssh-keygen -lf /root/nkc-deploy-key.pub) :"
+          ssh-keygen -lf ~/.ssh/deploy_key | awk '{print $1, $2}'
           if [[ -n "$VPS_HOST_KEY" ]]; then
             printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
           else
