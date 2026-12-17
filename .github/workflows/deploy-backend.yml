@@ -9,7 +9,7 @@ name: Deploy backend
 #
 # Secrets du dépôt (Settings > Secrets and variables > Actions) :
 #   VPS_HOST, VPS_USER, VPS_SSH_KEY         accès SSH (clé dédiée à ce déploiement)
-#   NKC_ADMIN_USER, NKC_ADMIN_PASSWORD      compte administrateur de l'API (deploy)
+#   NKC_ADMIN_USER, NKC_ADMIN_PASSWORD      compte administrateur (première installation seulement)
 #   VPS_HOST_KEY (facultatif)               ligne known_hosts du serveur, pour épingler sa clé
 #   CERTBOT_EMAIL (facultatif)              adresse pour Let's Encrypt
 #
@@ -51,14 +51,11 @@ jobs:
       - name: Check the secrets
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          NKC_ADMIN_USER: ${{ secrets.NKC_ADMIN_USER }}
-          NKC_ADMIN_PASSWORD: ${{ secrets.NKC_ADMIN_PASSWORD }}
         run: |
           missing=()
           for name in VPS_HOST VPS_USER VPS_SSH_KEY; do [[ -n "${!name}" ]] || missing+=("$name"); done
-          if [[ "${{ inputs.action }}" == deploy ]]; then
-            for name in NKC_ADMIN_USER NKC_ADMIN_PASSWORD; do [[ -n "${!name}" ]] || missing+=("$name"); done
-          fi
+          # NKC_ADMIN_USER et NKC_ADMIN_PASSWORD ne servent qu'à une première installation :
+          # une mise à jour garde le compte administrateur du serveur. Le script les exige si besoin.
           if ((${#missing[@]})); then
             echo "::error::Secrets manquants : ${missing[*]}"
             exit 1

@@ -14,8 +14,8 @@ L'ordre compte : le serveur d'abord, l'application ensuite.
    | `VPS_HOST` | IP du VPS |
    | `VPS_USER` | `root` |
    | `VPS_SSH_KEY` | clé privée dédiée (texte complet, lignes BEGIN/END comprises) |
-   | `NKC_ADMIN_USER` | identifiant administrateur de l'API |
-   | `NKC_ADMIN_PASSWORD` | mot de passe administrateur, 12 caractères minimum |
+   | `NKC_ADMIN_USER` | identifiant administrateur, première installation seulement (une mise à jour garde celui du serveur) |
+   | `NKC_ADMIN_PASSWORD` | mot de passe administrateur, 12 caractères minimum, première installation seulement |
    | `VPS_HOST_KEY` *(facultatif)* | ligne `known_hosts` du VPS, pour épingler sa clé |
    | `CERTBOT_EMAIL` *(facultatif)* | adresse pour les alertes Let's Encrypt |
 
