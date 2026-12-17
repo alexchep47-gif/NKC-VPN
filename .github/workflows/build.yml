@@ -182,15 +182,15 @@ jobs:
         # Le smoke test réseau reste actif sur les pushes, tags et lancements manuels.
         if: github.event_name != 'pull_request'
         env:
-          NKC_API_BASE_URL: https://api.nkc-vpn.online:8443
+          NKC_API_BASE_URL: https://api.nkc-vpn.online
         run: |
           if [ -z "$NKC_API_BASE_URL" ]; then
             echo "NKC_API_BASE_URL is missing"
             exit 1
           fi
           API_URL="${NKC_API_BASE_URL%/}"
-          if [ "$API_URL" != "https://api.nkc-vpn.online:8443" ]; then
-            echo "NKC_API_BASE_URL must be https://api.nkc-vpn.online:8443"
+          if [ "$API_URL" != "https://api.nkc-vpn.online" ]; then
+            echo "NKC_API_BASE_URL must be https://api.nkc-vpn.online"
             exit 1
           fi
           HTTP_STATUS=$(curl --silent --show-error --fail --location --max-time 15 \
@@ -214,7 +214,7 @@ jobs:
       - name: Smoke check NKC API Bearer authentication (read-only)
         if: github.event_name != 'pull_request'
         env:
-          NKC_API_BASE_URL: https://api.nkc-vpn.online:8443
+          NKC_API_BASE_URL: https://api.nkc-vpn.online
           NKC_API_KEY: ${{ secrets.NKC_API_KEY }}
         run: |
           set +x
@@ -241,7 +241,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Test
-        run: flutter test --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online:8443
+        run: flutter test --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online
 
       - name: Download and verify official libXray Android AAR
         run: tool/fetch_libxray_aar.sh
@@ -287,7 +287,7 @@ jobs:
           echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Build release APK (ARM 32/64 bits)
-        run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online:8443
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --dart-define=NKC_API_BASE_URL=https://api.nkc-vpn.online
 
       - name: Run Android release Lint
         working-directory: android

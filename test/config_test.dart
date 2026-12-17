@@ -9,7 +9,7 @@ void main() {
     expect(config.isComplete, isTrue);
     expect(config.missingKeys, isEmpty);
     expect(config.canConnect, isTrue);
-    expect(config.apiBaseUrl, 'https://api.nkc-vpn.online:8443');
+    expect(config.apiBaseUrl, 'https://api.nkc-vpn.online');
   });
 
   test('AppConfig reports a missing API URL', () {
