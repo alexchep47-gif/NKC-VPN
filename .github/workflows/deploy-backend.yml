@@ -84,7 +84,25 @@ jobs:
             first="$(head -n 1 ~/.ssh/deploy_key | cut -c1-40)"
             case "$first" in
               ssh-ed25519*|ssh-rsa*) echo "::error::VPS_SSH_KEY contient la clé PUBLIQUE : il faut la clé privée (fichier sans .pub)";;
-              -----BEGIN*) echo "::error::VPS_SSH_KEY est incomplète ou abîmée : recopie tout le fichier, de BEGIN à END";;
+              -----BEGIN*)
+                # Only the shape of the key is shown, never its content.
+                python3 - <<'PY'
+          import base64, os, re
+          key = os.environ["VPS_SSH_KEY"]
+          body = re.sub(r"-----[A-Z ]+-----", "", key)
+          clean = re.sub(r"\s", "", body)
+          print(f"Forme du secret : {len(key)} caractères, {key.count(chr(10)) + 1} ligne(s)")
+          print(f"  ligne END présente : {'oui' if '-----END' in key else 'NON (copie coupée)'}")
+          print(f"  corps : {len(clean)} caractères (une clé ed25519 en fait environ 400)")
+          bad = sorted({c for c in clean if not re.match(r"[A-Za-z0-9+/=]", c)})
+          print(f"  caractères étrangers : {len(bad)} sorte(s){' (' + ' '.join(hex(ord(c)) for c in bad) + ')' if bad else ''}")
+          try:
+              base64.b64decode(clean, validate=True)
+              print("  base64 : valide")
+          except Exception:
+              print("  base64 : INVALIDE")
+          PY
+                echo "::error::VPS_SSH_KEY est incomplète ou abîmée : recopie tout le fichier, de BEGIN à END";;
               *) echo "::error::VPS_SSH_KEY ne ressemble pas à une clé privée SSH (elle doit commencer par -----BEGIN)";;
             esac
             exit 1
