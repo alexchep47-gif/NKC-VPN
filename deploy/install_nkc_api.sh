@@ -7,17 +7,22 @@
 #   1. Vérifie ce qu'il ne doit pas casser : nginx valide, 3x-ui présent, DNS de l'API.
 #   2. Crée dans 3x-ui un inbound VLESS/Reality dédié (« nkc-reality ») s'il n'existe pas,
 #      sans modifier les autres inbounds. La base x-ui est sauvegardée avant.
-#   3. Installe l'API dans /opt/nkc-vpn, service systemd nkc-api sur 127.0.0.1:8010.
-#      Ce qui écoute déjà sur le port 8000 n'est pas touché.
-#   4. Ajoute à nginx un site séparé pour api.nkc-vpn.online (certificat Let's Encrypt).
-#      Les autres sites nginx, dont nkc-vpn.online, ne sont pas modifiés.
+#   3. API dans /opt/nkc-vpn, service systemd nkc-api.
+#      - Si le service existe déjà, il est mis à jour sur place : même port, même unité
+#        systemd, mêmes comptes ; seuls le code et les réglages Xray/Reality changent.
+#      - Sinon il est installé sur 127.0.0.1:8010.
+#   4. nginx : si api.nkc-vpn.online est déjà servi en HTTPS vers le port de l'API, rien
+#      n'est touché. Sinon un site séparé est ajouté (certificat Let's Encrypt).
+#      Les autres sites, dont nkc-vpn.online, ne sont jamais modifiés.
 #   5. Vérifie : l'API gère de vrais comptes Xray et répond en HTTPS.
 #
 # Secrets lus dans l'environnement, jamais affichés :
-#   NKC_ADMIN_USER, NKC_ADMIN_PASSWORD  compte administrateur de l'API (obligatoires la 1re fois)
+#   NKC_ADMIN_USER, NKC_ADMIN_PASSWORD  compte administrateur, utilisé seulement à la première
+#                                       installation (une mise à jour garde le compte existant)
 # Réglages facultatifs :
-#   NKC_SERVER_HOST    adresse que les téléphones utilisent pour le VPN (défaut : IPv4 publique)
-#   REALITY_PORT       port de l'inbound Reality (défaut 8443)
+#   NKC_SERVER_HOST    adresse que les téléphones utilisent pour le VPN (défaut : valeur
+#                      existante, sinon IPv4 publique)
+#   REALITY_PORT       port de l'inbound Reality (défaut 8444)
 #   REALITY_SNI        nom TLS imité par Reality (défaut nkc-vpn.online, servi par nginx)
 #   CERTBOT_EMAIL      adresse pour Let's Encrypt (facultatif)
 set -Eeuo pipefail
@@ -35,7 +40,7 @@ API_PORT="${API_PORT:-8010}"
 XUI_DB="${XUI_DB:-/etc/x-ui/x-ui.db}"
 XRAY_API="127.0.0.1:62789"
 INBOUND_TAG="nkc-reality"
-REALITY_PORT="${REALITY_PORT:-8443}"
+REALITY_PORT="${REALITY_PORT:-8444}"
 REALITY_SNI="${REALITY_SNI:-nkc-vpn.online}"
 ACME_ROOT="/var/www/nkc-acme"
 NGINX_SITE="/etc/nginx/sites-available/${API_DOMAIN}"
@@ -62,11 +67,22 @@ grep -qF 127.0.0.1 <<<"$(ss -ltnH "sport = :62789")" || die "l'API Xray n'écout
 grep -qE '^\s*include\s+/etc/nginx/sites-enabled/' /etc/nginx/nginx.conf \
   || die "nginx.conf n'inclut pas sites-enabled : ajoute le site de l'API à la main."
 
+UPDATE=""
 if systemctl cat "$APP_NAME.service" >/dev/null 2>&1; then
-  EXISTING_PORT="$(systemctl show "$APP_NAME" --property=ExecStart --value | grep -oE -- '--port [0-9]+' | awk '{print $2}' | head -n 1 || true)"
-  [[ "${EXISTING_PORT:-}" == "$API_PORT" ]] \
-    || die "un service $APP_NAME existe déjà sur un autre port (${EXISTING_PORT:-?}) : il ne vient pas de ce script, rien n'a été modifié."
-  echo "Service $APP_NAME déjà installé : mise à jour."
+  # Service existant : il est mis à jour sur place, son unité systemd n'est pas réécrite.
+  UPDATE=1
+  exec_start="$(systemctl show "$APP_NAME" --property=ExecStart --value)"
+  API_PORT="$(grep -oE -- '--port [0-9]+' <<<"$exec_start" | awk '{print $2}' | head -n 1 || true)"
+  [[ -n "$API_PORT" ]] || die "port du service $APP_NAME introuvable dans son ExecStart."
+  grep -qF -- "$VENV/bin/uvicorn server.api:app" <<<"$exec_start" \
+    || die "le service $APP_NAME ne lance pas $VENV/bin/uvicorn server.api:app : rien n'a été modifié."
+  [[ "$(systemctl show "$APP_NAME" --property=WorkingDirectory --value)" == "$APP_ROOT" ]] \
+    || die "le service $APP_NAME ne tourne pas dans $APP_ROOT : rien n'a été modifié."
+  grep -qF "$ENV_FILE" <<<"$(systemctl show "$APP_NAME" --property=EnvironmentFiles --value)" \
+    || die "le service $APP_NAME ne lit pas $ENV_FILE : rien n'a été modifié."
+  [[ "$(systemctl show "$APP_NAME" --property=User --value)" == "$APP_USER" ]] \
+    || die "le service $APP_NAME ne tourne pas sous l'utilisateur $APP_USER : rien n'a été modifié."
+  echo "Service $APP_NAME existant (port $API_PORT) : mise à jour sur place."
 else
   port_busy "$API_PORT" && die "le port $API_PORT est déjà utilisé par un autre programme."
 fi
@@ -76,12 +92,27 @@ API_IP="$(getent ahostsv4 "$API_DOMAIN" | awk '{print $1; exit}' || true)"
 [[ -n "$API_IP" ]] || die "${API_DOMAIN} n'a pas d'enregistrement DNS A : crée-le vers l'IP du serveur."
 grep -qxF "$API_IP" <<<"$PUBLIC_IPS" \
   || die "${API_DOMAIN} ne pointe pas vers ce serveur (proxy Cloudflare ? mets-le en « DNS only »)."
-# Le domaine ne doit être déclaré dans aucun autre site que celui de ce script.
-other_sites="$(nginx -T 2>/dev/null | awk -v site="$NGINX_SITE:" '/^# configuration file /{skip = ($4 == site)} !skip')"
-if grep -qE "server_name[^;]*[[:space:]]${API_DOMAIN//./\\.}[[:space:];]" <<<"$other_sites"; then
-  die "${API_DOMAIN} est déjà déclaré dans un autre site nginx : rien n'a été modifié."
+# Blocs server{} des autres sites (pas celui de ce script) qui déclarent le domaine de l'API.
+other_blocks="$(nginx -T 2>/dev/null | awk -v site="$NGINX_SITE:" -v d="$API_DOMAIN" '
+  /^# configuration file / { skip = ($4 == site) }
+  skip { next }
+  /^[[:space:]]*server[[:space:]]*\{/ { inblock = 1; depth = 0; buf = "" }
+  inblock { buf = buf "\n" $0; depth += gsub(/\{/, "{"); depth -= gsub(/\}/, "}");
+            if (depth == 0) { if (buf ~ ("server_name[^;]*[ \t]" d "[ \t;]")) print buf; inblock = 0 } }')"
+NGINX_READY=""
+if [[ -n "$other_blocks" ]]; then
+  # Déjà servi par un autre site : accepté seulement si tout y mène à cette API.
+  targets="$(grep -oE 'proxy_pass[[:space:]]+[^;]+' <<<"$other_blocks" | awk '{print $2}' | sort -u)"
+  if [[ -z "$targets" ]] || grep -qvxE "http://(127\.0\.0\.1|0\.0\.0\.0|localhost):${API_PORT}/?" <<<"$targets"; then
+    die "${API_DOMAIN} est déjà déclaré dans un autre site nginx qui ne mène pas à 127.0.0.1:${API_PORT} : rien n'a été modifié."
+  fi
+  grep -qE 'listen[[:space:]]+443[[:space:]]+ssl' <<<"$other_blocks" \
+    || die "${API_DOMAIN} est déjà déclaré dans nginx, mais pas en HTTPS sur 443 : rien n'a été modifié."
+  NGINX_READY=1
+  echo "nginx sert déjà ${API_DOMAIN} en HTTPS vers le port ${API_PORT} : sa configuration ne sera pas touchée."
 fi
-NKC_SERVER_HOST="${NKC_SERVER_HOST:-$(head -n 1 <<<"$PUBLIC_IPS")}"
+existing_host="$(if [[ -f "$ENV_FILE" ]]; then sed -n 's/^NKC_SERVER_HOST=//p' "$ENV_FILE" | tail -n 1; fi)"
+NKC_SERVER_HOST="${NKC_SERVER_HOST:-${existing_host:-$(head -n 1 <<<"$PUBLIC_IPS")}}"
 echo "OK : nginx valide, 3x-ui présent, API Xray en écoute, DNS de ${API_DOMAIN} correct."
 
 install -d -m 0700 "$BACKUP_ROOT" "$BACKUP"
@@ -102,25 +133,36 @@ echo "OK"
 
 # ---------------------------------------------------------------- configuration conservée
 setting() { if [[ -f "$ENV_FILE" ]]; then sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; fi; }
-REALITY_PUBLIC_KEY="$(setting NKC_REALITY_PUBLIC_KEY)"
-REALITY_SHORT_ID="$(setting NKC_REALITY_SHORT_ID)"
 JWT_SECRET="$(setting NKC_JWT_SECRET)"
 JWT_HOURS="$(setting NKC_JWT_HOURS)"
-ADMIN_USER="${NKC_ADMIN_USER:-$(setting NKC_ADMIN_USER)}"
+ADMIN_USER="$(setting NKC_ADMIN_USER)"
 ADMIN_HASH="$(setting NKC_ADMIN_PASSWORD_HASH)"
-[[ -n "$ADMIN_USER" ]] || die "NKC_ADMIN_USER manque (secret GitHub)."
-[[ -n "${NKC_ADMIN_PASSWORD:-}" || -n "$ADMIN_HASH" ]] || die "NKC_ADMIN_PASSWORD manque (secret GitHub)."
-[[ -z "${NKC_ADMIN_PASSWORD:-}" || "${#NKC_ADMIN_PASSWORD}" -ge 12 ]] || die "NKC_ADMIN_PASSWORD doit faire au moins 12 caractères."
+if [[ -n "$ADMIN_USER" && -n "$ADMIN_HASH" ]]; then
+  # Le compte administrateur existant est gardé : les secrets ne le remplacent pas.
+  unset NKC_ADMIN_PASSWORD
+  echo "Compte administrateur existant conservé."
+else
+  ADMIN_USER="${NKC_ADMIN_USER:-}"
+  [[ -n "$ADMIN_USER" ]] || die "NKC_ADMIN_USER manque (secret GitHub)."
+  [[ -n "${NKC_ADMIN_PASSWORD:-}" ]] || die "NKC_ADMIN_PASSWORD manque (secret GitHub)."
+  [[ "${#NKC_ADMIN_PASSWORD}" -ge 12 ]] || die "NKC_ADMIN_PASSWORD doit faire au moins 12 caractères."
+fi
 
 # ---------------------------------------------------------------- 2. inbound Reality
 step "Inbound VLESS/Reality « $INBOUND_TAG »"
 xui_query() { sqlite3 -readonly "$XUI_DB" "$1"; }
 if [[ "$(xui_query "SELECT count(*) FROM inbounds WHERE tag='$INBOUND_TAG';")" != "0" ]]; then
   echo "Déjà présent dans 3x-ui : inchangé."
-  [[ -n "$REALITY_PUBLIC_KEY" && -n "$REALITY_SHORT_ID" ]] \
-    || die "l'inbound $INBOUND_TAG existe mais sa clé publique n'est pas dans $ENV_FILE."
-  REALITY_PORT="$(xui_query "SELECT port FROM inbounds WHERE tag='$INBOUND_TAG';")"
-  REALITY_SNI="$(setting NKC_REALITY_SERVER_NAME)"
+  # Le profil donné aux téléphones est relu dans 3x-ui, qui fait foi.
+  profile="$(xui_query "SELECT port, stream_settings FROM inbounds WHERE tag='$INBOUND_TAG';" \
+    | python3 -c '
+import json, sys
+port, _, stream = sys.stdin.read().partition("|")
+reality = json.loads(stream)["realitySettings"]
+print(port.strip(), reality["settings"]["publicKey"], reality["shortIds"][0], reality["serverNames"][0])
+')" || die "réglages Reality de l'inbound $INBOUND_TAG illisibles dans 3x-ui."
+  read -r REALITY_PORT REALITY_PUBLIC_KEY REALITY_SHORT_ID REALITY_SNI <<<"$profile"
+  [[ -n "$REALITY_SNI" ]] || die "réglages Reality de l'inbound $INBOUND_TAG incomplets."
 else
   [[ "$REALITY_PORT" =~ ^[0-9]+$ ]] || die "REALITY_PORT invalide."
   port_busy "$REALITY_PORT" && die "le port $REALITY_PORT est déjà utilisé : choisis-en un autre."
@@ -200,6 +242,7 @@ id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP_ROOT" --s
 install -d -o root -g "$APP_USER" -m 0750 "$APP_ROOT" "$ENV_DIR"
 install -d -o "$APP_USER" -g "$APP_USER" -m 0700 "$DATA_DIR"
 if [[ -d "$APP_ROOT/server" ]]; then cp -a "$APP_ROOT/server" "$BACKUP/server"; fi
+if [[ -d "$VENV" ]]; then cp -a "$VENV" "$BACKUP/venv"; fi
 if [[ -f "$ENV_FILE" ]]; then cp -a "$ENV_FILE" "$BACKUP/"; fi
 if [[ -f "$DATA_DIR/nkc.sqlite3" ]]; then
   python3 - "$DATA_DIR/nkc.sqlite3" "$BACKUP/nkc.sqlite3" <<'PY'
@@ -230,7 +273,20 @@ if [[ -n "${NKC_ADMIN_PASSWORD:-}" ]]; then
 fi
 
 umask 027
-cat > "$ENV_FILE.new" <<EOF
+# Les réglages Xray/Reality sont réécrits ; toute autre ligne existante (forfaits, limite
+# de débit, second administrateur, clés…) est gardée telle quelle.
+cat > "$ENV_FILE.update" <<EOF
+NKC_SERVER_HOST=$NKC_SERVER_HOST
+NKC_SERVER_PORT=$REALITY_PORT
+NKC_REALITY_SERVER_NAME=$REALITY_SNI
+NKC_REALITY_PUBLIC_KEY=$REALITY_PUBLIC_KEY
+NKC_REALITY_SHORT_ID=$REALITY_SHORT_ID
+NKC_XRAY_FLOW=xtls-rprx-vision
+NKC_XRAY_EXECUTABLE=$XRAY_BIN
+NKC_XRAY_API_ADDRESS=$XRAY_API
+NKC_XRAY_INBOUND_TAG=$INBOUND_TAG
+EOF
+cat > "$ENV_FILE.defaults" <<EOF
 NKC_DATA_DIR=$DATA_DIR
 NKC_DATABASE_PATH=$DATA_DIR/nkc.sqlite3
 NKC_SERVER_HOST=$NKC_SERVER_HOST
@@ -249,6 +305,24 @@ NKC_JWT_HOURS=${JWT_HOURS:-12}
 NKC_QUOTA_SYNC_SECONDS=60
 NKC_PUBLIC_SITE_URL=https://nkc-vpn.online
 EOF
+python3 - "$ENV_FILE" "$ENV_FILE.defaults" "$ENV_FILE.update" "$ENV_FILE.new" <<'PY'
+import os, sys
+current, defaults, update, target = sys.argv[1:]
+def read(path):
+    pairs = {}
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            key, sep, value = line.rstrip("\n").partition("=")
+            if sep and key.strip() and not key.lstrip().startswith("#"):
+                pairs[key.strip()] = value
+    return pairs
+merged = read(defaults)       # valeurs d'une première installation
+merged.update(read(current))  # ce qui existe déjà l'emporte
+merged.update(read(update))   # sauf les réglages Xray/Reality
+with open(target, "w", encoding="utf-8") as out:
+    out.writelines(f"{key}={value}\n" for key, value in merged.items())
+PY
+rm -f "$ENV_FILE.defaults" "$ENV_FILE.update"
 chown root:"$APP_USER" "$ENV_FILE.new"
 chmod 0640 "$ENV_FILE.new"
 umask 022
@@ -267,6 +341,7 @@ cp -a "$NEW/server" "$APP_ROOT/server"
 chown -R root:"$APP_USER" "$APP_ROOT/server"
 chmod -R u=rwX,g=rX,o= "$APP_ROOT/server"
 
+if [[ -z "$UPDATE" ]]; then
 cat > "/etc/systemd/system/${APP_NAME}.service" <<EOF
 [Unit]
 Description=NKC VPN API
@@ -295,6 +370,7 @@ WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
 systemctl enable "$APP_NAME" >/dev/null 2>&1
+fi
 systemctl restart "$APP_NAME"
 api_healthy() {
   for _ in $(seq 1 20); do
@@ -307,15 +383,19 @@ if ! api_healthy "http://127.0.0.1:${API_PORT}/health"; then
   journalctl -u "$APP_NAME" -n 30 --no-pager | hide_ips >&2
   if [[ -d "$BACKUP/server" ]]; then
     rm -rf "$APP_ROOT/server"; cp -a "$BACKUP/server" "$APP_ROOT/server"
+    if [[ -d "$BACKUP/venv" ]]; then rm -rf "$VENV"; cp -a "$BACKUP/venv" "$VENV"; fi
     if [[ -f "$BACKUP/nkc-api.env" ]]; then cp -a "$BACKUP/nkc-api.env" "$ENV_FILE"; fi
     systemctl restart "$APP_NAME" || true
   fi
   die "l'API ne démarre pas (version précédente remise si elle existait)."
 fi
-echo "OK : API en service sur 127.0.0.1:$API_PORT."
+echo "OK : API en service sur le port $API_PORT."
 
 # ---------------------------------------------------------------- 4. nginx et HTTPS
 step "nginx : site ${API_DOMAIN}"
+if [[ -n "$NGINX_READY" ]]; then
+  echo "Déjà servi en HTTPS par un site existant : inchangé."
+else
 install -d -m 0755 "$ACME_ROOT"
 if [[ -f "$NGINX_SITE" ]]; then cp -a "$NGINX_SITE" "$BACKUP/nginx-site"; fi
 restore_nginx() {
@@ -370,6 +450,7 @@ EOF
 ln -sf "$NGINX_SITE" "$NGINX_LINK"
 nginx -t >/dev/null 2>&1 || { restore_nginx; die "site HTTPS refusé par nginx -t : nginx remis à l'état précédent."; }
 systemctl reload nginx
+fi
 
 # ---------------------------------------------------------------- 5. vérification
 step "Vérification"
@@ -380,6 +461,15 @@ site_code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-t
   --resolve "nkc-vpn.online:443:127.0.0.1" https://nkc-vpn.online/ || true)"
 echo "Site nkc-vpn.online : HTTP $site_code"
 if port_busy 8000; then echo "Port 8000 : toujours en écoute"; else echo "Port 8000 : rien n'écoute"; fi
+if port_busy 8443; then
+  # Ancienne adresse de l'API, encore utilisée par les versions déjà publiées de l'application.
+  if api_healthy --resolve "${API_DOMAIN}:8443:127.0.0.1" "https://${API_DOMAIN}:8443/health"; then
+    echo "Ancienne adresse ${API_DOMAIN}:8443 : répond aussi"
+  else
+    echo "Ancienne adresse ${API_DOMAIN}:8443 : ne répond pas comme attendu" >&2
+  fi
+fi
+echo "Inbounds 3x-ui actifs : $(xui_query "SELECT count(*) FROM inbounds WHERE enable=1;")"
 cat <<EOF
 
 Déploiement réussi.

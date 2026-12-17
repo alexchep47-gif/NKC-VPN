@@ -83,7 +83,8 @@ if systemctl cat nkc-api.service >/dev/null 2>&1; then
   curl --silent --max-time 5 http://127.0.0.1:8000/health | hide_ips | sed -E 's/"(public_key|publicKey|short_id|shortId)":"[^"]*"/"\1":"<masqué>"/g'
   echo
   echo "--- derniers journaux"
-  journalctl -u nkc-api -n 15 --no-pager 2>/dev/null | cut -c 1-220 | hide_ips
+  journalctl -u nkc-api -n 15 --no-pager 2>/dev/null | cut -c 1-220 | hide_ips \
+    | sed -E 's/\?[^ "]*//; s/NKC(-[0-9A-Fa-f]{4})+/<jeton>/g'
 else
   echo "aucun service nkc-api"
 fi

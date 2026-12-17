@@ -25,15 +25,22 @@ L'ordre compte : le serveur d'abord, l'application ensuite.
 
 ## Ce que `deploy` fait sur le VPS
 
-- Ajoute à 3x-ui un inbound VLESS/Reality `nkc-reality` (port 8443 par défaut) s'il n'existe pas.
+- Ajoute à 3x-ui un inbound VLESS/Reality `nkc-reality` (port 8444 par défaut ; 8443 est pris par nginx) s'il n'existe pas.
   Les autres inbounds ne changent pas ; la base x-ui est sauvegardée et remise si 3x-ui ne redémarre pas.
+  Le redémarrage de 3x-ui coupe les autres inbounds quelques secondes.
   Reality imite `nkc-vpn.online`, servi par le nginx du VPS.
-- Installe l'API dans `/opt/nkc-vpn`, service `nkc-api` sur `127.0.0.1:8010`.
-  Ce qui tourne déjà sur le port 8000 n'est pas touché.
-- Ajoute à nginx le site séparé `api.nkc-vpn.online` (certificat Let's Encrypt) ;
-  `nginx -t` est vérifié à chaque étape et l'ancienne configuration remise en cas d'échec.
-  La racine `https://nkc-vpn.online` n'est pas modifiée.
-- Vérifie que l'API ajoute et retire un vrai compte dans Xray, puis répond en HTTPS depuis Internet.
+- Si le service `nkc-api` existe déjà (cas du VPS actuel, port 8000), il est mis à jour sur place :
+  même port, même unité systemd, même base de comptes, même compte administrateur, même secret JWT.
+  Seuls le code et les réglages Xray/Reality du fichier `/etc/nkc-vpn/nkc-api.env` changent ;
+  ses autres lignes sont gardées. Sinon l'API est installée sur `127.0.0.1:8010`.
+- nginx : si `api.nkc-vpn.online` est déjà servi en HTTPS vers le port de l'API (cas du VPS actuel),
+  nginx n'est pas touché. Sinon un site séparé est ajouté (certificat Let's Encrypt),
+  avec `nginx -t` à chaque étape et retour à l'ancienne configuration en cas d'échec.
+  La racine `https://nkc-vpn.online` n'est jamais modifiée.
+- Vérifie que l'API ajoute et retire un vrai compte dans Xray avant de remplacer quoi que ce soit,
+  puis qu'elle répond en HTTPS depuis Internet.
+- Fait une vraie connexion VPN depuis Internet (action `test`, aussi lançable seule) :
+  compte temporaire, VLESS/Reality jusqu'au VPS, page chargée, IP de sortie = celle du VPS, compte retiré.
 
 Sauvegardes : `/var/backups/nkc-vpn/<date>`.
 

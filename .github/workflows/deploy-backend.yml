@@ -2,7 +2,10 @@ name: Deploy backend
 
 # Lancé à la main uniquement (onglet Actions > Deploy backend > Run workflow).
 #   inspect : décrit le serveur, ne modifie rien.
-#   deploy  : installe ou met à jour l'API NKC, l'inbound Reality et le site api.nkc-vpn.online.
+#   deploy  : installe ou met à jour l'API NKC, l'inbound Reality et le site api.nkc-vpn.online,
+#             puis fait le test « test » ci-dessous.
+#   test    : vraie connexion VPN depuis Internet avec un compte temporaire, sans rien
+#             installer : VLESS/Reality jusqu'au VPS, puis vérifie que l'IP de sortie est la sienne.
 #
 # Secrets du dépôt (Settings > Secrets and variables > Actions) :
 #   VPS_HOST, VPS_USER, VPS_SSH_KEY         accès SSH (clé dédiée à ce déploiement)
@@ -17,11 +20,11 @@ on:
       action:
         description: "inspect (ne modifie rien) ou deploy"
         type: choice
-        options: [inspect, deploy]
+        options: [inspect, deploy, test]
         default: inspect
       reality_port:
-        description: "Port de l'inbound VLESS/Reality créé s'il n'existe pas"
-        default: "8443"
+        description: "Port de l'inbound VLESS/Reality créé s'il n'existe pas (8443 est pris par nginx)"
+        default: "8444"
 
 permissions:
   contents: read
@@ -192,13 +195,61 @@ jobs:
           exit "${PIPESTATUS[1]}"
 
       - name: Check from the Internet
-        if: inputs.action == 'deploy'
+        if: inputs.action != 'inspect'
         run: |
           body="$(curl --fail --silent --show-error --max-time 20 "https://$API_DOMAIN/health")"
           echo "https://$API_DOMAIN/health -> $body"
           grep -q '"vless-reality"' <<<"$body"
           port="$(ssh vps "$SUDO sed -n 's/^NKC_SERVER_PORT=//p' /etc/nkc-vpn/nkc-api.env")"
           timeout 10 bash -c "</dev/tcp/$VPS_HOST/$port" && echo "Port VPN $port : joignable depuis Internet"
+
+      - name: Real VPN connection from the Internet
+        if: inputs.action != 'inspect'
+        run: |
+          tool/fetch_xray.sh "$RUNNER_TEMP/xray"
+          remote_py="cd /opt/nkc-vpn && venv/bin/python $REMOTE_DIR/deploy/vpn_test_user.py"
+          client_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          echo "::add-mask::$client_id"
+          remove_user() { ssh vps "$SUDO bash -c '$remote_py remove'" && echo "Compte de test retiré de Xray."; }
+          trap remove_user EXIT
+          profile="$(ssh vps "$SUDO bash -c '$remote_py add'" <<<"$client_id")"
+          read -r port public_key short_id server_name <<<"$profile"
+          echo "::add-mask::$public_key"
+          echo "::add-mask::$short_id"
+          echo "Compte de test ajouté ; profil Reality : port $port, nom TLS $server_name."
+
+          vps_ip="$(getent ahostsv4 "$VPS_HOST" | awk '{print $1; exit}')"
+          umask 077
+          PORT="$port" PBK="$public_key" SID="$short_id" SNI="$server_name" ID="$client_id" ADDR="$vps_ip" \
+          python3 - > "$RUNNER_TEMP/client.json" <<'PY'
+          import json, os
+          e = os.environ
+          print(json.dumps({
+              "log": {"loglevel": "warning"},
+              "inbounds": [{"listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": {"udp": False}}],
+              "outbounds": [{
+                  "protocol": "vless",
+                  "settings": {"vnext": [{"address": e["ADDR"], "port": int(e["PORT"]), "users": [
+                      {"id": e["ID"], "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
+                  "streamSettings": {"network": "tcp", "security": "reality", "realitySettings": {
+                      "serverName": e["SNI"], "publicKey": e["PBK"], "shortId": e["SID"], "fingerprint": "chrome"}},
+              }],
+          }))
+          PY
+          "$RUNNER_TEMP/xray/xray" run -c "$RUNNER_TEMP/client.json" > "$RUNNER_TEMP/xray.log" 2>&1 &
+          xray_pid=$!
+          trap 'kill $xray_pid 2>/dev/null; remove_user' EXIT
+          sleep 2
+
+          code="$(curl --silent --max-time 20 --socks5-hostname 127.0.0.1:10808 \
+            --output /dev/null --write-out '%{http_code}' https://www.gstatic.com/generate_204 || true)"
+          exit_ip="$(curl --silent --max-time 20 --socks5-hostname 127.0.0.1:10808 https://api.ipify.org || true)"
+          if [[ "$code" != 204 || "$exit_ip" != "$vps_ip" ]]; then
+            sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' "$RUNNER_TEMP/xray.log" | tail -n 30
+            echo "::error::Le VPN ne fonctionne pas : HTTP ${code:-aucune réponse}, IP de sortie $([[ "$exit_ip" == "$vps_ip" ]] && echo 'celle du VPS' || echo 'différente du VPS ou absente')."
+            exit 1
+          fi
+          echo "VPN OK : connexion VLESS/Reality établie depuis Internet, page reçue (HTTP 204), IP de sortie = celle du VPS."
 
       - name: Clean up
         if: always()
