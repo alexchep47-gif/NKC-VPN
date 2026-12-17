@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/update_service.dart';
+import 'update_dialog.dart';
 import 'legal_pages.dart';
 import 'support_page.dart';
 
@@ -79,7 +80,7 @@ class _AboutPageState extends State<AboutPage> {
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
-              UpdateService().openUpdate(info);
+              showUpdateDialog(context, info);
             },
             child: Text(S.isEn ? 'Download' : 'Télécharger'),
           ),

@@ -367,6 +367,42 @@ class ApiIntegrationTests(unittest.TestCase):
         new_headers = self.create_client_session(device_id="device-id-00000002")
         self.assertEqual(self.client.get("/v1/me", headers=new_headers).status_code, 200)
 
+    def test_status_shows_the_plan_without_binding_a_device(self):
+        self.assertEqual(self.client.post("/v1/status", json={"token": TOKEN}).status_code, 404)
+        headers = self.create_client_session()
+        self.activate(quota_gb=5, rate=10)
+        response = self.client.post("/v1/status", json={"token": TOKEN.lower()})
+        self.assertEqual(response.status_code, 200, response.text)
+        entitlement = response.json()["entitlement"]
+        self.assertEqual(entitlement["status"], "active")
+        self.assertEqual(entitlement["totalGb"], 5)
+        # Reading the plan from the web leaves the phone's session and binding alone.
+        self.assertEqual(self.client.get("/v1/me", headers=headers).status_code, 200)
+        other = self.client.post("/v1/session", json={"token": TOKEN, "deviceId": "device-id-00000002"})
+        self.assertEqual(other.status_code, 409)
+        self.assertEqual(self.client.post("/v1/status", json={"token": "NKC-12"}).status_code, 400)
+
+    def test_web_app_is_served_installable_with_its_plans(self):
+        page = self.client.get("/app/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('rel="manifest"', page.text)
+        self.assertIn("default-src 'self'", page.headers["content-security-policy"])
+        self.assertEqual(page.headers["cache-control"], "no-cache")
+        redirect = self.client.get("/app", follow_redirects=False)
+        self.assertEqual(redirect.status_code, 308)
+        self.assertEqual(redirect.headers["location"], "/app/")
+        manifest = self.client.get("/app/manifest.webmanifest")
+        self.assertEqual(manifest.headers["content-type"].split(";")[0], "application/manifest+json")
+        data = manifest.json()
+        self.assertEqual(data["start_url"], "/app/")
+        for icon in data["icons"]:
+            self.assertEqual(self.client.get("/app/" + icon["src"]).status_code, 200, icon["src"])
+        worker = self.client.get("/app/sw.js")
+        self.assertEqual(worker.status_code, 200)
+        self.assertEqual(worker.headers["cache-control"], "no-cache")
+        plans = self.client.get("/v1/plans").json()["plans"]
+        self.assertTrue(any(plan["price_fcfa"] > 0 for plan in plans))
+
     def test_admin_routes_reject_missing_authorization(self):
         self.assertEqual(self.client.get("/admin/tokens").status_code, 401)
         self.assertEqual(self.client.get("/admin/stats").status_code, 401)

@@ -6,6 +6,7 @@ import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/nkc_api_client.dart';
 import '../services/update_service.dart';
+import 'update_dialog.dart';
 import '../theme/theme_controller.dart';
 import 'admin_login_dialog.dart';
 import 'admin_dashboard.dart';
@@ -48,7 +49,7 @@ class _AccountPageState extends State<AccountPage> {
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
-              UpdateService().openUpdate(info);
+              showUpdateDialog(context, info);
             },
             child: const Text('Télécharger'),
           ),

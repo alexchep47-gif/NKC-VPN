@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NKC VPN — Mon compte</title>
+  <meta name="description" content="Suis ton forfait NKC VPN, consulte les offres et installe l’application Android.">
+  <meta name="theme-color" content="#102445">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="offline" class="banner" hidden>Pas de connexion Internet : active tes données mobiles ou le Wi-Fi.</div>
+  <main>
+    <header>
+      <img class="logo" src="icons/icon-192.png" alt="" width="72" height="72">
+      <h1>NKC VPN</h1>
+      <p class="lead">Ton forfait, les offres et l’application Android.</p>
+      <button id="install" class="secondary" hidden>Installer sur l’écran d’accueil</button>
+    </header>
+
+    <section class="card" aria-labelledby="account-title">
+      <h2 id="account-title">Mon forfait</h2>
+      <form id="token-form" autocomplete="off">
+        <label for="token">Ton jeton (dans l’appli : Compte)</label>
+        <input id="token" name="token" inputmode="text" autocapitalize="characters" spellcheck="false"
+               placeholder="NKC-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" required>
+        <label class="check"><input id="remember" type="checkbox"> Se souvenir sur cet appareil</label>
+        <button type="submit">Voir mon forfait</button>
+      </form>
+      <p id="account-error" class="error" role="alert" hidden></p>
+      <div id="account" hidden>
+        <div class="row"><strong id="plan-name"></strong><span id="status" class="badge"></span></div>
+        <div class="bar" aria-hidden="true"><div id="bar-fill"></div></div>
+        <p id="usage"></p>
+        <p id="remaining" class="big"></p>
+        <p id="speed" class="muted"></p>
+        <p id="slowed" class="warn" hidden></p>
+        <p id="expiry" class="muted"></p>
+        <div class="actions">
+          <button id="refresh" type="button" class="secondary">Actualiser</button>
+          <button id="forget" type="button" class="link">Changer de jeton</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="plans-title">
+      <h2 id="plans-title">Forfaits</h2>
+      <ul id="plans" class="plans"><li class="muted">Chargement…</li></ul>
+    </section>
+
+    <section class="card" aria-labelledby="android-title">
+      <h2 id="android-title">Application Android</h2>
+      <p>Le VPN lui-même fonctionne dans l’application Android : un navigateur ne peut pas créer de tunnel VPN.</p>
+      <a id="apk" class="button" href="https://github.com/alexchep47-gif/NKC-VPN/releases/latest" rel="noopener">Télécharger l’application</a>
+      <p id="apk-version" class="muted"></p>
+    </section>
+
+    <footer class="muted">NKC VPN · <a href="https://nkc-vpn.online" rel="noopener">nkc-vpn.online</a></footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

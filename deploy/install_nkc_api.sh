@@ -302,6 +302,9 @@ trap 'rm -rf "$NEW"' EXIT
 install -d -m 0755 "$NEW/server"
 install -m 0644 "$SOURCE"/server/*.py "$SOURCE/server/requirements.txt" "$NEW/server/"
 rm -f "$NEW"/server/test_*.py "$NEW"/server/fake_xray.py "$NEW"/server/integration_*.py
+# Web app (PWA, served on /app/) and the price grid it shows.
+cp -a "$SOURCE/server/pwa" "$NEW/server/pwa"
+install -m 0644 "$SOURCE/assets/prices.json" "$NEW/server/prices.json"
 chmod 0755 "$NEW"
 
 [[ -x "$VENV/bin/python" ]] || python3 -m venv "$VENV"

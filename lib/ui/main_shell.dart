@@ -8,6 +8,7 @@ import '../l10n/app_strings.dart';
 import '../services/nkc_api_client.dart';
 import '../services/notification_service.dart';
 import '../services/update_service.dart';
+import 'update_dialog.dart';
 import 'forfaits_tab.dart';
 import 'home_tab.dart';
 import 'settings_tab.dart';
@@ -60,7 +61,7 @@ class _MainShellState extends State<MainShell> {
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
-              UpdateService().openUpdate(info);
+              showUpdateDialog(context, info);
             },
             child: Text(S.isEn ? 'Update' : 'Mettre à jour'),
           ),

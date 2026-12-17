@@ -197,6 +197,11 @@ jobs:
           body="$(curl --fail --silent --show-error --max-time 20 "https://$API_DOMAIN/health")"
           echo "https://$API_DOMAIN/health -> $body"
           grep -q '"vless-reality"' <<<"$body"
+          for path in /app/ /app/manifest.webmanifest /app/sw.js /v1/plans; do
+            code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 "https://$API_DOMAIN$path")"
+            echo "https://$API_DOMAIN$path -> HTTP $code"
+            [[ "$code" == 200 ]]
+          done
           port="$(ssh vps "$SUDO sed -n 's/^NKC_SERVER_PORT=//p' /etc/nkc-vpn/nkc-api.env")"
           timeout 10 bash -c "</dev/tcp/$VPS_HOST/$port" && echo "Port VPN $port : joignable depuis Internet"
 

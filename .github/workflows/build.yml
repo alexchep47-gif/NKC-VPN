@@ -62,6 +62,12 @@ jobs:
               python -m server.integration_shaping "$RUNNER_TEMP/xray/xray" deploy/nkc_tc_setup.sh
           done
 
+      - name: Web app (PWA) in a real browser
+        run: |
+          python -m pip install -q playwright
+          python -m playwright install --with-deps chromium
+          python -m server.integration_pwa
+
   android-tunnel:
     name: Real tunnel on a real Android system
     runs-on: ubuntu-latest
@@ -382,6 +388,8 @@ jobs:
           }
           checksum="$(sha256sum "dist/$APK_FILENAME" | awk '{print $1}')"
           echo "sha256=$checksum" >> "$GITHUB_OUTPUT"
+          # The app checks its update against this file before installing it.
+          printf '%s  %s\n' "$checksum" "$APK_FILENAME" > "dist/$APK_FILENAME.sha256"
           printf 'APK SHA-256: %s\n' "$checksum"
 
       - name: Upload APK artifact
@@ -403,7 +411,9 @@ jobs:
             Découvrez NKC VPN pour Android et profitez d’une expérience de navigation simple et plus sereine.
 
             Consultez les forfaits et les informations sur le site officiel : https://nkc-vpn.online
-          files: dist/${{ steps.release_version.outputs.apk_filename }}
+          files: |
+            dist/${{ steps.release_version.outputs.apk_filename }}
+            dist/${{ steps.release_version.outputs.apk_filename }}.sha256
           draft: false
           prerelease: false
           make_latest: true

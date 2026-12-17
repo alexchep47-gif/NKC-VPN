@@ -12,6 +12,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import mimetypes
 import os
 import re
 import secrets
@@ -26,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .traffic_shaper import MAX_MARK
@@ -43,6 +46,22 @@ LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
 # Large on purpose: mobile operators put many customers behind one address.
 SESSION_MAX_PER_MINUTE = 240
+STATUS_MAX_PER_MINUTE = 120
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+_HERE = Path(__file__).resolve().parent
+# The web app (PWA) and the price grid ship with the API: same origin, no CORS.
+PWA_DIRECTORY = _HERE / "pwa"
+PRICE_FILES = (_HERE / "prices.json", _HERE.parent / "assets" / "prices.json")
+PWA_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
 
 _LOG = logging.getLogger(__name__)
 # Xray commands of one account must not interleave between a request and the worker.
@@ -355,6 +374,10 @@ def initialize_database(path: Path) -> None:
     except OSError:
         # Permission hardening is best-effort on non-POSIX test environments.
         pass
+
+
+class StatusRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
 
 
 class ClientSessionRequest(BaseModel):
@@ -860,6 +883,55 @@ def create_app(
     app.state.settings = current
     login_failures = RateLimiter(LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECONDS)
     session_requests = RateLimiter(SESSION_MAX_PER_MINUTE, 60)
+    status_requests = RateLimiter(STATUS_MAX_PER_MINUTE, 60)
+
+    @app.middleware("http")
+    async def pwa_headers(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/app"):
+            for name, value in PWA_HEADERS.items():
+                response.headers.setdefault(name, value)
+            if request.url.path.endswith(("/sw.js", "/", ".html", ".webmanifest")):
+                # The service worker and the page must be checked again at each visit.
+                response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.post("/v1/status")
+    def client_status(body: StatusRequest, request: Request) -> dict[str, Any]:
+        """Plan of a token, read only: used by the web app, binds no device."""
+        address = _client_ip(request)
+        status_requests.check(address)
+        status_requests.hit(address)
+        try:
+            token = normalize_token(body.token)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Format de jeton invalide") from exc
+        with connect_database(current.database_path) as connection:
+            row = connection.execute(
+                "SELECT * FROM tokens WHERE token_digest IN (?, ?)",
+                (token_digest(token), legacy_token_digest(token)),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Jeton inconnu. Ouvre d’abord l’application NKC VPN avec ce jeton.",
+            )
+        return {"ok": True, "entitlement": _entitlement(row)}
+
+    @app.get("/v1/plans")
+    def plans() -> dict[str, Any]:
+        for path in PRICE_FILES:
+            if path.is_file():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return {"ok": True, "plans": data.get("plans", [])}
+        raise HTTPException(status_code=503, detail="Grille des forfaits indisponible")
+
+    if PWA_DIRECTORY.is_dir():
+        @app.get("/app", include_in_schema=False)
+        def pwa_root() -> RedirectResponse:
+            return RedirectResponse("/app/", status_code=308)
+
+        app.mount("/app", StaticFiles(directory=PWA_DIRECTORY, html=True), name="pwa")
 
     @app.get("/health")
     def health() -> dict[str, Any]:

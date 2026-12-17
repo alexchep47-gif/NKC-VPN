@@ -3,6 +3,8 @@ package com.nkcvpn.nkc_vpn
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
@@ -13,6 +15,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -38,6 +41,8 @@ class MainActivity : FlutterActivity() {
                     "tunnelError" -> result.success(NkcVpnService.lastErrorDetail)
                     "networkState" -> result.success(networkState())
                     "deviceId" -> result.success(androidId())
+                    "updateDirectory" -> result.success(updateDirectory().path)
+                    "installUpdate" -> installUpdate(call.argument<String>("path"), result)
                     // The tunnel's sockets belong to this app, so its counters are the tunnel's.
                     "trafficBytes" -> result.success(
                         listOf(
@@ -81,6 +86,56 @@ class MainActivity : FlutterActivity() {
         val id = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
         // Old emulators all share this value: it identifies nothing.
         return if (id.isNullOrBlank() || id == "9774d56d682e549c") null else id
+    }
+
+    private fun updateDirectory(): File = File(cacheDir, "updates").apply { mkdirs() }
+
+    /**
+     * Opens Android's installer on a downloaded update, after checking that it is
+     * NKC VPN, signed with the same key, and newer. Android checks the signature
+     * again; the user confirms in the system dialog.
+     */
+    private fun installUpdate(path: String?, result: MethodChannel.Result) {
+        val file = path?.let { File(it).canonicalFile }
+        if (file == null || !file.isFile || file.parentFile != updateDirectory().canonicalFile) {
+            result.error("UPDATE_FILE", "Fichier de mise à jour introuvable.", null)
+            return
+        }
+        val problem = updateProblem(file)
+        if (problem != null) {
+            file.delete()
+            result.error("UPDATE_REJECTED", problem, null)
+            return
+        }
+        if (!packageManager.canRequestPackageInstalls()) {
+            // One-time permission: "Allow from this source" for NKC VPN.
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            result.success("needs_permission")
+            return
+        }
+        val uri = UpdateFileProvider.getUriForFile(this, "$packageName.updates", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+            result.success("started")
+        } catch (_: ActivityNotFoundException) {
+            result.error("UPDATE_INSTALLER", "Installateur Android introuvable.", null)
+        }
+    }
+
+    private fun updateProblem(file: File): String? {
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        val update = packageManager.getPackageArchiveInfo(file.path, flags)
+            ?: return "Fichier de mise à jour illisible."
+        if (update.packageName != packageName) return "Ce fichier n’est pas NKC VPN."
+        val installed = packageManager.getPackageInfo(packageName, flags)
+        val newSigners = update.signingInfo?.apkContentsSigners?.toSet().orEmpty()
+        val ourSigners = installed.signingInfo?.apkContentsSigners?.toSet().orEmpty()
+        if (newSigners.isEmpty() || newSigners != ourSigners) return "Signature différente : mise à jour refusée."
+        if (update.longVersionCode <= installed.longVersionCode) return "Cette version est déjà installée."
+        return null
     }
 
     /** The hotspot screen has no public action on every phone: fall back to network settings. */
