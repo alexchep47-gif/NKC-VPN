@@ -2,10 +2,12 @@ name: Deploy backend
 
 # Lancé à la main uniquement (onglet Actions > Deploy backend > Run workflow).
 #   inspect : décrit le serveur, ne modifie rien.
-#   deploy  : installe ou met à jour l'API NKC, l'inbound Reality et le site api.nkc-vpn.online,
+#   deploy  : installe ou met à jour l'API NKC, l'inbound Reality, l'accès WebSocket + TLS
+#             (nkcvpn.nkc-vpn.online, ports 443 et 80) et le site api.nkc-vpn.online,
 #             puis fait le test « test » ci-dessous.
-#   test    : vraie connexion VPN depuis Internet avec un compte temporaire, sans rien
-#             installer : VLESS/Reality jusqu'au VPS, puis vérifie que l'IP de sortie est la sienne.
+#   test    : vraies connexions VPN depuis Internet avec un compte temporaire, sans rien
+#             installer : VLESS/Reality, puis chaque voie WebSocket + TLS (Orange port 80,
+#             MTN port 443) ; vérifie que l'IP de sortie est celle du VPS.
 #
 # Secrets du dépôt (Settings > Secrets and variables > Actions) :
 #   VPS_HOST, VPS_USER, VPS_SSH_KEY         accès SSH (clé dédiée à ce déploiement)
@@ -25,6 +27,9 @@ on:
       reality_port:
         description: "Port de l'inbound VLESS/Reality créé s'il n'existe pas (8443 est pris par nginx)"
         default: "8444"
+      reality_replace_tag:
+        description: "Inbound 3x-ui SANS compte, sur ce port, à remplacer par nkc-reality (vide : aucun)"
+        default: ""
 
 permissions:
   contents: read
@@ -186,6 +191,7 @@ jobs:
             printf 'export CERTBOT_EMAIL=%q\n' "$CERTBOT_EMAIL"
             printf 'export NKC_SERVER_HOST=%q\n' "$VPS_HOST"
             printf 'export REALITY_PORT=%q\n' "${{ inputs.reality_port }}"
+            printf 'export REALITY_REPLACE_TAG=%q\n' "${{ inputs.reality_replace_tag }}"
             printf 'export NKC_SOURCE_DIR=%q\n' "$REMOTE_DIR"
             printf 'bash %q/deploy/install_nkc_api.sh 2>&1\n' "$REMOTE_DIR"
           } | ssh vps "$SUDO bash -s" | sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g'

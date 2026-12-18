@@ -1,0 +1,9 @@
+NKC_WS_INBOUND_TAG=$WS_ENV_TAG
+NKC_WS_HOST=$WS_DOMAIN
+NKC_WS_PATH=$WS_PATH
+NKC_WS_PORTS=$WS_ROUTES
+EOF
+cat > "$ENV_FILE.defaults" <<EOF''')
+open(p,'w').write(s)
+EOF
+cd /home/user/nkc-vpn; bash -n deploy/install_nkc_api.sh && echo ok; grep -n "^setting()" deploy/install_nkc_api.sh

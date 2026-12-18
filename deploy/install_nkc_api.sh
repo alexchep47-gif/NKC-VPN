@@ -6,7 +6,14 @@
 # Ce que le script fait, dans cet ordre, en s'arrêtant à la première erreur :
 #   1. Vérifie ce qu'il ne doit pas casser : nginx valide, 3x-ui présent, DNS de l'API.
 #   2. Crée dans 3x-ui un inbound VLESS/Reality dédié (« nkc-reality ») s'il n'existe pas,
-#      sans modifier les autres inbounds. La base x-ui est sauvegardée avant.
+#      sans modifier les autres inbounds (sauf REALITY_REPLACE_TAG, vide, qu'il remplace).
+#      La base x-ui est sauvegardée avant.
+#   2c. Crée un inbound VLESS/WebSocket (« nkc-ws ») sur 127.0.0.1, derrière nginx.
+#   2d. nginx : le site ${WS_DOMAIN} reçoit une location WebSocket (port 443, MTN), puis
+#      le port 80 accepte aussi TLS (Orange) : un bloc stream trie TLS → 443 et HTTP
+#      simple → port 8080, où passent les « listen 80 » existants.
+#      Chaque étape est vérifiée ; en cas d'échec, nginx est remis tel quel et la voie
+#      concernée n'est pas proposée aux téléphones.
 #   3. API dans /opt/nkc-vpn, service systemd nkc-api.
 #      - Si le service existe déjà, il est mis à jour sur place : même port, même unité
 #        systemd, mêmes comptes ; seuls le code et les réglages Xray/Reality changent.
@@ -24,6 +31,9 @@
 #                      existante, sinon IPv4 publique)
 #   REALITY_PORT       port de l'inbound Reality (défaut 8444)
 #   REALITY_SNI        nom TLS imité par Reality (défaut nkc-vpn.online, servi par nginx)
+#   REALITY_REPLACE_TAG  inbound 3x-ui sans compte, sur REALITY_PORT, à remplacer par nkc-reality
+#   WS_DOMAIN          nom servi par nginx pour l'accès WebSocket (défaut nkcvpn.nkc-vpn.online)
+#   WS_INBOUND_PORT    port local de l'inbound WebSocket (défaut 10085)
 #   CERTBOT_EMAIL      adresse pour Let's Encrypt (facultatif)
 set -Eeuo pipefail
 
@@ -42,6 +52,13 @@ XRAY_API="127.0.0.1:62789"
 INBOUND_TAG="nkc-reality"
 REALITY_PORT="${REALITY_PORT:-8444}"
 REALITY_SNI="${REALITY_SNI:-nkc-vpn.online}"
+REALITY_REPLACE_TAG="${REALITY_REPLACE_TAG:-}"
+WS_TAG="nkc-ws"
+WS_DOMAIN="${WS_DOMAIN:-nkcvpn.nkc-vpn.online}"
+WS_INBOUND_PORT="${WS_INBOUND_PORT:-10085}"
+WS_SNIPPET="/etc/nginx/snippets/nkc-ws.conf"
+STREAM_CONF="/etc/nginx/nkc-stream.conf"
+PARTIAL=()
 ACME_ROOT="/var/www/nkc-acme"
 NGINX_SITE="/etc/nginx/sites-available/${API_DOMAIN}"
 NGINX_LINK="/etc/nginx/sites-enabled/${API_DOMAIN}"
@@ -165,8 +182,33 @@ print(port.strip(), reality["settings"]["publicKey"], reality["shortIds"][0], re
   [[ -n "$REALITY_SNI" ]] || die "réglages Reality de l'inbound $INBOUND_TAG incomplets."
 else
   [[ "$REALITY_PORT" =~ ^[0-9]+$ ]] || die "REALITY_PORT invalide."
-  port_busy "$REALITY_PORT" && die "le port $REALITY_PORT est déjà utilisé : choisis-en un autre."
-  [[ "$(xui_query "SELECT count(*) FROM inbounds WHERE port=$REALITY_PORT;")" == "0" ]] \
+  REPLACE_ID=""
+  if [[ -n "$REALITY_REPLACE_TAG" ]]; then
+    # Seul un inbound sans aucun compte, sur ce port précis, peut être remplacé.
+    [[ "$REALITY_REPLACE_TAG" =~ ^[A-Za-z0-9_-]+$ ]] || die "REALITY_REPLACE_TAG invalide."
+    REPLACE_ID="$(python3 - "$XUI_DB" "$REALITY_REPLACE_TAG" "$REALITY_PORT" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+row = db.execute("SELECT id, port, settings FROM inbounds WHERE tag=?", (sys.argv[2],)).fetchone()
+if row is None:
+    sys.exit(0)
+inbound_id, port, settings = row
+clients = json.loads(settings or "{}").get("clients") or []
+if port != int(sys.argv[3]) or clients:
+    sys.exit(f"l'inbound {sys.argv[2]} n'est pas sur le port {sys.argv[3]} ou a {len(clients)} compte(s)")
+print(inbound_id)
+PY
+)" || die "inbound $REALITY_REPLACE_TAG non remplaçable : rien n'a été modifié."
+    if [[ -n "$REPLACE_ID" ]]; then
+      echo "L'inbound $REALITY_REPLACE_TAG (port $REALITY_PORT, aucun compte) sera remplacé par $INBOUND_TAG."
+    else
+      echo "Aucun inbound $REALITY_REPLACE_TAG : rien à remplacer."
+    fi
+  fi
+  if [[ -z "$REPLACE_ID" ]]; then
+    port_busy "$REALITY_PORT" && die "le port $REALITY_PORT est déjà utilisé : choisis-en un autre."
+  fi
+  [[ "$(xui_query "SELECT count(*) FROM inbounds WHERE port=$REALITY_PORT AND id<>${REPLACE_ID:-0};")" == "0" ]] \
     || die "un inbound 3x-ui (même désactivé) utilise déjà le port $REALITY_PORT."
   # Reality imite le site servi par nginx sur ce même serveur : rien d'externe à imiter.
   echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$REALITY_SNI" -tls1_3 >/dev/null 2>&1 \
@@ -183,7 +225,7 @@ else
   REALITY_SHORT_ID="$(openssl rand -hex 8)"
 
   cp -a "$XUI_DB" "$BACKUP/x-ui.db"
-  XUI_DB="$XUI_DB" PORT="$REALITY_PORT" TAG="$INBOUND_TAG" DEST="$REALITY_DEST" SNI="$REALITY_SNI" \
+  XUI_DB="$XUI_DB" PORT="$REALITY_PORT" TAG="$INBOUND_TAG" DEST="$REALITY_DEST" SNI="$REALITY_SNI" REPLACE_ID="$REPLACE_ID" \
   PRIVATE_KEY="$private_key" PUBLIC_KEY="$REALITY_PUBLIC_KEY" SHORT_ID="$REALITY_SHORT_ID" \
   python3 - <<'PY'
 import json, os, sqlite3
@@ -213,6 +255,11 @@ if missing:
     raise SystemExit(f"schéma 3x-ui inattendu, colonnes absentes : {sorted(missing)}")
 row = {key: value for key, value in row.items() if key in columns}
 with db:
+    if env["REPLACE_ID"]:
+        db.execute("DELETE FROM inbounds WHERE id=?", (int(env["REPLACE_ID"]),))
+        tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "client_traffics" in tables:
+            db.execute("DELETE FROM client_traffics WHERE inbound_id=?", (int(env["REPLACE_ID"]),))
     db.execute(
         f"INSERT INTO inbounds ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
         list(row.values()),
@@ -238,6 +285,231 @@ PY
   fi
   echo "OK : Xray écoute sur le port $REALITY_PORT."
 fi
+
+# ---------------------------------------------------------------- 2c. inbound WebSocket
+step "Inbound VLESS/WebSocket « $WS_TAG » (127.0.0.1, derrière nginx)"
+WS_READY=""
+WS_PATH="$(setting NKC_WS_PATH)"
+existing_ws="$(python3 - "$XUI_DB" "$WS_TAG" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+row = db.execute("SELECT port, listen, stream_settings FROM inbounds WHERE tag=?", (sys.argv[2],)).fetchone()
+if row:
+    stream = json.loads(row[2] or "{}")
+    print(row[0], row[1] or "*", stream.get("network", ""), (stream.get("wsSettings") or {}).get("path", ""))
+PY
+)"
+if [[ -n "$existing_ws" ]]; then
+  read -r WS_INBOUND_PORT ws_listen ws_network WS_PATH <<<"$existing_ws"
+  [[ "$ws_network" == ws && "$ws_listen" == 127.0.0.1 && "$WS_PATH" == /* ]] \
+    || die "l'inbound $WS_TAG existe mais n'est pas un WebSocket sur 127.0.0.1 : rien n'a été modifié."
+  echo "Déjà présent dans 3x-ui (port local $WS_INBOUND_PORT) : inchangé."
+  WS_READY=1
+else
+  [[ "$WS_INBOUND_PORT" =~ ^[0-9]+$ ]] || die "WS_INBOUND_PORT invalide."
+  # Chemin secret : sans lui, le WebSocket n'est qu'une page 404 de plus.
+  [[ "$WS_PATH" =~ ^/[A-Za-z0-9_-]{16,}$ ]] || WS_PATH="/$(openssl rand -hex 12)"
+  if port_busy "$WS_INBOUND_PORT" || [[ "$(xui_query "SELECT count(*) FROM inbounds WHERE port=$WS_INBOUND_PORT;")" != "0" ]]; then
+    die "le port local $WS_INBOUND_PORT est déjà pris : choisis WS_INBOUND_PORT."
+  fi
+  cp -a "$XUI_DB" "$BACKUP/x-ui-before-ws.db"
+  XUI_DB="$XUI_DB" PORT="$WS_INBOUND_PORT" TAG="$WS_TAG" WS_PATH="$WS_PATH" python3 - <<'PY'
+import json, os, sqlite3
+env = os.environ
+row = {
+    "user_id": 1, "up": 0, "down": 0, "total": 0, "remark": "NKC-WS (API NKC, derrière nginx)",
+    "enable": 1, "expiry_time": 0, "listen": "127.0.0.1", "port": int(env["PORT"]), "protocol": "vless",
+    "settings": json.dumps({"clients": [], "decryption": "none", "fallbacks": []}),
+    "stream_settings": json.dumps({
+        "network": "ws", "security": "none", "externalProxy": [],
+        "wsSettings": {"acceptProxyProtocol": False, "path": env["WS_PATH"], "host": "", "headers": {}},
+    }),
+    "tag": env["TAG"],
+    "sniffing": json.dumps({"enabled": False, "destOverride": ["http", "tls"]}),
+    "allocate": json.dumps({"strategy": "always", "refresh": 5, "concurrency": 3}),
+}
+db = sqlite3.connect(env["XUI_DB"])
+columns = {info[1] for info in db.execute("PRAGMA table_info(inbounds)")}
+row = {key: value for key, value in row.items() if key in columns}
+with db:
+    db.execute(
+        f"INSERT INTO inbounds ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+        list(row.values()),
+    )
+PY
+  echo "Inbound ajouté sur 127.0.0.1:$WS_INBOUND_PORT ; redémarrage de 3x-ui (quelques secondes de coupure)."
+  systemctl restart x-ui
+  for _ in $(seq 1 30); do
+    if grep -qF "127.0.0.1:$WS_INBOUND_PORT" <<<"$(ss -ltnH "sport = :$WS_INBOUND_PORT")" \
+      && "$XRAY_BIN" api inbounduser --server "$XRAY_API" --tag "$WS_TAG" >/dev/null 2>&1 \
+      && "$XRAY_BIN" api inbounduser --server "$XRAY_API" --tag "$INBOUND_TAG" >/dev/null 2>&1; then
+      WS_READY=1; break
+    fi
+    sleep 1
+  done
+  if [[ -z "$WS_READY" ]]; then
+    echo "3x-ui n'a pas démarré l'inbound WebSocket : retour à la base d'avant cette étape." >&2
+    cp -a "$BACKUP/x-ui-before-ws.db" "$XUI_DB"
+    systemctl restart x-ui
+    PARTIAL+=("inbound WebSocket non créé (Orange et MTN indisponibles)")
+  else
+    echo "OK : Xray écoute en WebSocket sur 127.0.0.1:$WS_INBOUND_PORT."
+  fi
+fi
+
+# ---------------------------------------------------------------- 2d. nginx : WebSocket et port 80
+WS_ROUTES=""
+ws_upgrade_code() {
+  # 101 = Xray a accepté la poignée de main WebSocket au bout de la chaîne.
+  curl --silent --http1.1 --output /dev/null --write-out '%{http_code}' --max-time 5 \
+    --resolve "${WS_DOMAIN}:$1:127.0.0.1" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H "Sec-WebSocket-Key: $(openssl rand -base64 16)" \
+    "https://${WS_DOMAIN}:$1${WS_PATH}" || true
+}
+nginx_files() { nginx -T 2>/dev/null | sed -n 's/^# configuration file \(.*\):$/\1/p' | sort -u; }
+if [[ -n "$WS_READY" ]]; then
+  step "nginx : WebSocket sur ${WS_DOMAIN}:443 (MTN)"
+  site_files="$(nginx -T 2>/dev/null | awk -v d="$WS_DOMAIN" '
+    /^# configuration file / { file = substr($4, 1, length($4) - 1) }
+    /server_name/ && index($0, d) { print file }' | sort -u)"
+  WS_SITE="$(readlink -f "$(head -n 1 <<<"$site_files")" 2>/dev/null || true)"
+  if [[ "$(wc -l <<<"$site_files")" != 1 || ! -f "$WS_SITE" ]]; then
+    PARTIAL+=("site nginx de ${WS_DOMAIN} introuvable ou réparti sur plusieurs fichiers")
+  else
+    cp -a "$WS_SITE" "$BACKUP/ws-site"
+    if [[ -f "$WS_SNIPPET" ]]; then cp -a "$WS_SNIPPET" "$BACKUP/ws-snippet"; fi
+    restore_ws_site() {
+      cp -a "$BACKUP/ws-site" "$WS_SITE"
+      if [[ -f "$BACKUP/ws-snippet" ]]; then cp -a "$BACKUP/ws-snippet" "$WS_SNIPPET"; else rm -f "$WS_SNIPPET"; fi
+      nginx -t >/dev/null 2>&1 && systemctl reload nginx
+    }
+    install -d -m 0755 "$(dirname "$WS_SNIPPET")"
+    umask 027
+    cat > "$WS_SNIPPET" <<EOF
+# NKC VPN : VLESS sur WebSocket, transmis à l'inbound ${WS_TAG} de 3x-ui.
+location = ${WS_PATH} {
+    if (\$http_upgrade != "websocket") { return 404; }
+    proxy_pass http://127.0.0.1:${WS_INBOUND_PORT};
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host \$host;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+}
+EOF
+    umask 022
+    chmod 0640 "$WS_SNIPPET"; chown root:"$(stat -c %G /etc/nginx/nginx.conf)" "$WS_SNIPPET"
+    if python3 "$SOURCE/server/nginx_edit.py" add-include "$WS_SITE" "$WS_DOMAIN" "$WS_SNIPPET" \
+        && nginx -t >/dev/null 2>&1 && systemctl reload nginx && sleep 1 \
+        && [[ "$(ws_upgrade_code 443)" == 101 ]]; then
+      echo "OK : ${WS_DOMAIN}:443 mène au WebSocket de Xray (HTTP 101)."
+      WS_ROUTES="mtn:443"
+    else
+      nginx -t 2>&1 | tail -n 3 | hide_ips >&2 || true
+      restore_ws_site
+      PARTIAL+=("WebSocket sur le port 443 non vérifié : nginx remis tel quel")
+    fi
+  fi
+fi
+
+if [[ -n "$WS_ROUTES" ]]; then
+  step "nginx : TLS aussi sur le port 80 (Orange)"
+  stream_present="$(nginx -T 2>/dev/null | grep -cE '^[[:space:]]*stream[[:space:]]*\{' || true)"
+  if [[ -f "$STREAM_CONF" ]] && grep -qF "include $STREAM_CONF;" /etc/nginx/nginx.conf \
+      && [[ "$(ws_upgrade_code 80)" == 101 ]]; then
+    echo "Déjà en place : inchangé."
+    WS_ROUTES="orange:80,$WS_ROUTES"
+  elif [[ "$stream_present" != 0 ]]; then
+    PARTIAL+=("nginx a déjà un bloc stream : port 80 non modifié (Orange indisponible)")
+  elif port_busy 8080; then
+    PARTIAL+=("le port local 8080 est pris : port 80 non modifié (Orange indisponible)")
+  else
+    mapfile -t port80_files < <(for f in $(nginx_files); do
+      grep -qE '^[^#]*listen[[:space:]]+[^;]*:?80[[:space:];]' "$f" 2>/dev/null && readlink -f "$f"; done | sort -u)
+    http_code() { curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
+      --resolve "$1:80:127.0.0.1" "http://$1$2" || true; }
+    before_root="$(http_code "$WS_DOMAIN" /)"
+    before_acme="$(http_code "$WS_DOMAIN" /.well-known/acme-challenge/nkc-check)"
+    renewals=()
+    for conf in /etc/letsencrypt/renewal/*.conf; do
+      [[ -f "$conf" ]] && grep -qE '^authenticator *= *nginx' "$conf" && renewals+=("$conf")
+    done
+    install -d -m 0700 "$BACKUP/port80"
+    for f in "${port80_files[@]}" /etc/nginx/nginx.conf "${renewals[@]}"; do
+      cp -a --parents "$f" "$BACKUP/port80/"
+    done
+    restore_port80() {
+      for f in "${port80_files[@]}" /etc/nginx/nginx.conf "${renewals[@]}"; do
+        cp -a "$BACKUP/port80$f" "$f"
+      done
+      rm -f "$STREAM_CONF"
+      nginx -t >/dev/null 2>&1 && systemctl reload nginx
+    }
+    cat > "$STREAM_CONF" <<'EOF'
+# NKC VPN : le port 80 accepte HTTP comme avant et, en plus, TLS (accès WebSocket des
+# réseaux qui ne laissent passer que le port 80). Rien n'est déchiffré ici :
+# TLS va tel quel au nginx du port 443, le reste aux sites HTTP, déplacés sur le port 8080.
+stream {
+    map $ssl_preread_protocol $nkc_port80_backend {
+        ""      127.0.0.1:8080;
+        default 127.0.0.1:443;
+    }
+    server {
+        listen 80;
+        ssl_preread on;
+        preread_timeout 10s;
+        proxy_connect_timeout 5s;
+        proxy_pass $nkc_port80_backend;
+    }
+}
+EOF
+    ok=""
+    if python3 "$SOURCE/server/nginx_edit.py" move-port80 "${port80_files[@]}"; then
+      printf '\n# NKC VPN : port 80 partagé entre HTTP et TLS\ninclude %s;\n' "$STREAM_CONF" >> /etc/nginx/nginx.conf
+      if nginx -t >/dev/null 2>&1 && systemctl reload nginx; then
+        sleep 2
+        after_root="$(http_code "$WS_DOMAIN" /)"
+        after_acme="$(http_code "$WS_DOMAIN" /.well-known/acme-challenge/nkc-check)"
+        tls80="$(ws_upgrade_code 80)"
+        echo "HTTP ${WS_DOMAIN}/ : $before_root → $after_root ; ACME : $before_acme → $after_acme ; TLS port 80 : $tls80"
+        if [[ "$after_root" == "$before_root" && "$after_acme" == "$before_acme" && "$tls80" == 101 ]]; then
+          # Renouvellement des certificats : la validation arrive toujours sur le port 80,
+          # passe par stream, et certbot doit écouter sur 8080 au lieu de 80.
+          for conf in "${renewals[@]}"; do
+            if grep -qE '^http01_port' "$conf"; then
+              sed -i -E 's/^http01_port *=.*/http01_port = 8080/' "$conf"
+            else
+              sed -i -E '/^\[renewalparams\]/a http01_port = 8080' "$conf"
+            fi
+          done
+          ok=1
+          for conf in "${renewals[@]}"; do
+            name="$(basename "$conf" .conf)"
+            if certbot renew --dry-run --cert-name "$name" --non-interactive >"$BACKUP/certbot-$name.log" 2>&1; then
+              echo "Renouvellement de $name : OK (essai Let's Encrypt)"
+            else
+              tail -n 15 "$BACKUP/certbot-$name.log" | hide_ips >&2
+              echo "Renouvellement de $name : ÉCHEC" >&2
+              ok=""
+            fi
+          done
+        fi
+      fi
+    fi
+    if [[ -n "$ok" ]]; then
+      echo "OK : port 80 en HTTP comme avant, et en TLS vers ${WS_DOMAIN}."
+      WS_ROUTES="orange:80,$WS_ROUTES"
+    else
+      nginx -t 2>&1 | tail -n 3 | hide_ips >&2 || true
+      restore_port80
+      PARTIAL+=("port 80 en TLS non vérifié : nginx et certbot remis tels quels (Orange indisponible)")
+    fi
+  fi
+fi
+if [[ -z "$WS_ROUTES" ]]; then WS_ENV_TAG=""; else WS_ENV_TAG="$WS_TAG"; fi
 
 # ---------------------------------------------------------------- 2b. limites de débit
 UPLINK="$(setting NKC_UPLINK_INTERFACE)"
@@ -330,6 +602,10 @@ NKC_XRAY_FLOW=xtls-rprx-vision
 NKC_XRAY_EXECUTABLE=$XRAY_BIN
 NKC_XRAY_API_ADDRESS=$XRAY_API
 NKC_XRAY_INBOUND_TAG=$INBOUND_TAG
+NKC_WS_INBOUND_TAG=$WS_ENV_TAG
+NKC_WS_HOST=$WS_DOMAIN
+NKC_WS_PATH=$WS_PATH
+NKC_WS_PORTS=$WS_ROUTES
 EOF
 cat > "$ENV_FILE.defaults" <<EOF
 NKC_DATA_DIR=$DATA_DIR
@@ -522,9 +798,26 @@ if [[ -n "$UPLINK" ]]; then
   grep -qE 'connmark|ctinfo' <<<"$(tc filter show dev "$UPLINK" ingress)" \
     || die "la redirection de réception sans marque de connexion : limites de réception inactives."
 fi
+for route in ${WS_ROUTES//,/ }; do
+  code="$(ws_upgrade_code "${route#*:}")"
+  echo "WebSocket ${route%%:*} (${WS_DOMAIN}:${route#*:}) : HTTP $code"
+  [[ "$code" == 101 ]] || PARTIAL+=("WebSocket ${route%%:*} ne répond plus après la mise à jour de l'API")
+done
+if [[ -n "$WS_ROUTES" ]]; then
+  echo "HTTP ${WS_DOMAIN}:80 : $(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
+    --resolve "${WS_DOMAIN}:80:127.0.0.1" "http://${WS_DOMAIN}/" || true)"
+fi
 cat <<EOF
 
-Déploiement réussi.
   API publique : https://${API_DOMAIN}
   VPN          : VLESS/Reality, port ${REALITY_PORT}, inbound ${INBOUND_TAG}
+  WebSocket    : ${WS_ROUTES:-aucun} (${WS_DOMAIN}, inbound ${WS_ENV_TAG:-aucun})
 EOF
+if ((${#PARTIAL[@]})); then
+  echo
+  echo "Déploiement PARTIEL : ce qui marche est en service, mais :" >&2
+  printf '  - %s\n' "${PARTIAL[@]}" >&2
+  exit 1
+fi
+echo
+echo "Déploiement réussi."
