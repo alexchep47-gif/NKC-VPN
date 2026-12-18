@@ -58,10 +58,14 @@ def main() -> None:
         # NKC_CHROMIUM: a Chromium already on the machine, when Playwright's own is not installed.
         browser = playwright.chromium.launch(executable_path=os.environ.get("NKC_CHROMIUM") or None)
         context = browser.new_context(base_url=base, locale="fr-FR")
+        # The update check asks GitHub for the latest release. Answer it here so the
+        # test never depends on GitHub (shared runners are often rate-limited: 403).
+        context.route("https://api.github.com/**", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"tag_name": "v0.0.0", "assets": []}'))
         page = context.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.on("console", lambda msg: msg.type == "error" and "api.github.com" not in msg.text and errors.append(msg.text))
+        page.on("console", lambda msg: msg.type == "error" and errors.append(f"{msg.text} {msg.location.get('url', '')}".strip()))
 
         page.goto("/app/")
         expect(page.locator("#plans li")).not_to_have_count(1)
