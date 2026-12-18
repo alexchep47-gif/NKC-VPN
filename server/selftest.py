@@ -22,15 +22,19 @@ def check_xray(settings: Settings) -> None:
     xray = XrayController(
         settings.xray_executable, settings.xray_api_address,
         settings.xray_inbound_tag, flow=settings.xray_flow,
+        extra_inbound_tags=(settings.ws_inbound_tag,) if settings.ws_enabled else (),
     )
     before = xray.list_users()
     print(f"OK    Xray répond sur {settings.xray_api_address} ({len(before)} compte(s))")
+    if settings.ws_enabled:
+        ports = ", ".join(f"{name} {port}" for name, port in settings.ws_ports)
+        print(f"OK    Accès WebSocket + TLS par {settings.ws_host} ({ports})")
     xray.remove_user(TEST_EMAIL)
     xray.add_user(str(uuid.uuid4()), TEST_EMAIL)
     try:
         if TEST_EMAIL not in xray.list_users():
             raise XrayCommandError("adu", "le compte de test n'apparaît pas dans Xray")
-        print("OK    Ajout d'un compte dans Xray")
+        print(f"OK    Ajout d'un compte dans Xray ({len(xray.inbound_tags)} inbound(s))")
     finally:
         xray.remove_user(TEST_EMAIL)
     print("OK    Retrait du compte de test")

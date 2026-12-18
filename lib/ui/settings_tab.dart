@@ -5,6 +5,7 @@ import '../constants.dart';
 import '../l10n/app_strings.dart';
 import '../services/settings_store.dart';
 import '../services/share_connection_service.dart';
+import '../services/vpn_route.dart';
 import '../theme/theme_controller.dart';
 import 'about_page.dart';
 import 'admin_login_dialog.dart';
@@ -41,6 +42,50 @@ class _SettingsTabState extends State<SettingsTab> {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const AdminDashboardPage()),
     );
+  }
+
+  Future<void> _chooseRoute() async {
+    final chosen = await showModalBottomSheet<VpnRoute>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                S.isEn
+                    ? 'If the VPN does not connect on your SIM, choose your operator.'
+                    : 'Si le VPN ne se connecte pas avec ta SIM, choisis ton opérateur.',
+              ),
+            ),
+            for (final route in VpnRoute.values)
+              ListTile(
+                key: Key('vpn-route-${route.id}'),
+                leading: Icon(
+                  route.id == _store.vpnRoute ? Icons.radio_button_checked : Icons.radio_button_off,
+                  color: kGreen,
+                ),
+                title: Text(route.label(S.isEn)),
+                subtitle: Text(route.description(S.isEn)),
+                onTap: () => Navigator.of(sheetContext).pop(route),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    await _store.setVpnRoute(chosen.id);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(S.isEn
+          ? 'Used at the next connection: ${chosen.label(true)}'
+          : 'Utilisé à la prochaine connexion : ${chosen.label(false)}'),
+    ));
   }
 
   @override
@@ -139,6 +184,19 @@ class _SettingsTabState extends State<SettingsTab> {
           Card(
             child: Column(
               children: [
+                ListTile(
+                  key: const Key('vpn-route'),
+                  leading: const Icon(Icons.alt_route, color: kGreen),
+                  title: Text(S.isEn ? 'Network access' : 'Voie d’accès'),
+                  subtitle: Text(
+                    '${VpnRoute.parse(_store.vpnRoute).label(S.isEn)} · '
+                    '${VpnRoute.parse(_store.vpnRoute).description(S.isEn)}',
+                    style: TextStyle(fontSize: 12, color: muted),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _chooseRoute,
+                ),
+                const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.wifi_tethering, color: kGreen),
                   title: Text(S.shareConnection),

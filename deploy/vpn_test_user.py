@@ -6,8 +6,10 @@ Run on the VPS, as root, from the API's directory:
     cd /opt/nkc-vpn && venv/bin/python /path/to/vpn_test_user.py remove
 
 `add` reads the UUID on stdin (never on the command line, where `ps` shows it),
-adds the account to the inbound the API manages, and prints the public part of
-the Reality profile: port, public key, short id, server name.
+adds the account to the inbounds the API manages, and prints the public part of
+the Reality profile on the first line: port, public key, short id, server name;
+then, if the WebSocket access is set up, a second line: host, path, routes
+(e.g. « orange:80,mtn:443 »). The path is printed for the workflow to mask it.
 `remove` deletes the account. Nothing else is changed.
 """
 from __future__ import annotations
@@ -36,9 +38,11 @@ def settings() -> dict[str, str]:
 
 def main(action: str) -> int:
     env = settings()
+    ws = [env.get(key, "") for key in ("NKC_WS_INBOUND_TAG", "NKC_WS_HOST", "NKC_WS_PATH")]
+    extra = {"extra_inbound_tags": (ws[0],)} if all(ws) else {}
     xray = XrayController(
         env["NKC_XRAY_EXECUTABLE"], env["NKC_XRAY_API_ADDRESS"], env["NKC_XRAY_INBOUND_TAG"],
-        flow=env.get("NKC_XRAY_FLOW", ""),
+        flow=env.get("NKC_XRAY_FLOW", ""), **extra,
     )
     if action == "remove":
         xray.remove_user(EMAIL)
@@ -53,6 +57,8 @@ def main(action: str) -> int:
         env["NKC_SERVER_PORT"], env["NKC_REALITY_PUBLIC_KEY"],
         env["NKC_REALITY_SHORT_ID"], env["NKC_REALITY_SERVER_NAME"],
     )
+    if extra:
+        print(ws[1], ws[2], env.get("NKC_WS_PORTS", "orange:80,mtn:443"))
     return 0
 
 

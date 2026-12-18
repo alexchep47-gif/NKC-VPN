@@ -26,6 +26,10 @@ from server.xray_control import XrayController
 
 API = "127.0.0.1:62789"
 INBOUND = "in-443-tcp"
+WS_INBOUND = "nkc-ws"
+WS_HOST = "ws.nkc.test"
+WS_PATH = "/nkc-integration"
+WS_PORT = 24080
 PORT = 24443
 SOCKS = 21080
 SERVER_NAME = "www.cloudflare.com"
@@ -67,8 +71,25 @@ class RecordingShaper:
         self.rates.pop(mark, None)
 
 
-def server_config(private_key: str) -> dict:
+def make_certificate(root: Path) -> tuple[Path, Path, Path]:
+    """A private CA and a certificate for WS_HOST: TLS is verified, as on the phones."""
+    ca_key, ca, key, request, cert = (root / name for name in ("ca.key", "ca.pem", "ws.key", "ws.csr", "ws.pem"))
+    def openssl(*args: str) -> None:
+        subprocess.run(["openssl", *args], check=True, capture_output=True)
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+            "-keyout", str(ca_key), "-out", str(ca), "-days", "2", "-subj", "/CN=NKC test CA")
+    openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+            "-keyout", str(key), "-out", str(request), "-subj", f"/CN={WS_HOST}")
+    extensions = root / "ext.cnf"
+    extensions.write_text(f"subjectAltName=DNS:{WS_HOST}\n")
+    openssl("x509", "-req", "-in", str(request), "-CA", str(ca), "-CAkey", str(ca_key), "-CAcreateserial",
+            "-out", str(cert), "-days", "2", "-extfile", str(extensions))
+    return ca, cert, key
+
+
+def server_config(private_key: str, certificate: tuple[Path, Path, Path]) -> dict:
     """The parts of 3x-ui's default configuration the API relies on."""
+    _, cert, key = certificate
     return {
         "log": {"loglevel": "warning"},
         "api": {"tag": "api", "listen": API, "services": ["HandlerService", "StatsService", "RoutingService"]},
@@ -88,6 +109,15 @@ def server_config(private_key: str) -> dict:
                     "privateKey": private_key, "shortIds": [SHORT_ID],
                 },
             },
+        }, {
+            # On the VPS nginx ends TLS and hands the WebSocket to Xray; here Xray does both.
+            "tag": WS_INBOUND, "listen": "127.0.0.1", "port": WS_PORT, "protocol": "vless",
+            "settings": {"clients": [], "decryption": "none"},
+            "streamSettings": {
+                "network": "ws", "security": "tls",
+                "tlsSettings": {"certificates": [{"certificateFile": str(cert), "keyFile": str(key)}]},
+                "wsSettings": {"path": WS_PATH},
+            },
         }],
         "outbounds": [
             {"tag": "direct", "protocol": "freedom"},
@@ -96,8 +126,28 @@ def server_config(private_key: str) -> dict:
     }
 
 
-def client_config(profile: dict) -> dict:
+def client_config(profile: dict, ca: Path | None = None) -> dict:
     """Same outbound as XrayConfig.kt, behind a SOCKS port instead of the phone's TUN."""
+    if profile.get("transport") == "ws":
+        tls = {"serverName": profile["serverName"], "fingerprint": profile["fingerprint"], "alpn": ["http/1.1"]}
+        if ca is not None:
+            # The test CA stands for the public CAs the phone trusts.
+            tls["certificates"] = [{"usage": "verify", "certificateFile": str(ca)}]
+        stream = {
+            "network": "ws", "security": "tls", "tlsSettings": tls,
+            "wsSettings": {"path": profile["path"], "host": profile["host"]},
+        }
+    else:
+        stream = {
+            "network": "raw", "security": "reality",
+            "realitySettings": {
+                "fingerprint": profile["fingerprint"], "serverName": profile["serverName"],
+                "publicKey": profile["publicKey"], "shortId": profile["shortId"],
+            },
+        }
+    user = {"id": profile["uuid"], "encryption": "none"}
+    if profile.get("flow"):
+        user["flow"] = profile["flow"]
     return {
         "log": {"loglevel": "warning"},
         "inbounds": [{"listen": "127.0.0.1", "port": SOCKS, "protocol": "socks"}],
@@ -105,15 +155,9 @@ def client_config(profile: dict) -> dict:
             "tag": "nkc-proxy", "protocol": "vless",
             "settings": {"vnext": [{
                 "address": profile["serverHost"], "port": profile["serverPort"],
-                "users": [{"id": profile["uuid"], "encryption": "none", "flow": profile["flow"]}],
+                "users": [user],
             }]},
-            "streamSettings": {
-                "network": "raw", "security": "reality",
-                "realitySettings": {
-                    "fingerprint": profile["fingerprint"], "serverName": profile["serverName"],
-                    "publicKey": profile["publicKey"], "shortId": profile["shortId"],
-                },
-            },
+            "streamSettings": stream,
         }],
     }
 
@@ -146,9 +190,13 @@ class Bench:
             data_dir=root, database_path=root / "nkc.sqlite3", server_host=server_host, server_port=PORT,
             server_name=SERVER_NAME, reality_public_key=public_key, reality_short_id=SHORT_ID,
             admin_user="admin", admin_password_hash=hash_password(PASSWORD), jwt_secret="x" * 40,
+            ws_inbound_tag=WS_INBOUND, ws_host=WS_HOST, ws_path=WS_PATH, ws_ports=(("test", WS_PORT),),
         )
-        self.controller = XrayController(executable, API, INBOUND, flow=self.settings.xray_flow)
-        self.server = Process(executable, server_config(private_key), root / "server.json")
+        self.controller = XrayController(
+            executable, API, INBOUND, flow=self.settings.xray_flow, extra_inbound_tags=(WS_INBOUND,)
+        )
+        self.certificate = make_certificate(root)
+        self.server = Process(executable, server_config(private_key, self.certificate), root / "server.json")
         self.app = create_app(
             self.settings, xray_controller=self.controller, traffic_shaper=shaper, run_usage_worker=False
         )
@@ -181,6 +229,17 @@ def run_full_path(executable: str, root: Path) -> None:
             client = Process(executable, client_config(profile.json()["profile"]), root / "client.json")
             client.start()
             expect(internet_works(), "Internet passe dans le tunnel VLESS/Reality")
+            client.stop()
+
+            route = profile.json()["profile"]["routes"][0]
+            route["serverHost"] = "127.0.0.1"  # WS_HOST only exists in the certificate
+            ws_client = Process(executable, client_config(route, bench.certificate[0]), root / "ws-client.json")
+            ws_client.start()
+            try:
+                expect(internet_works(), "Internet passe aussi par VLESS + WebSocket + TLS, même compte")
+            finally:
+                ws_client.stop()
+            client.start()
 
             bench.sync()
             used = http.get("/v1/me", headers=user).json()["entitlement"]["usedGb"]

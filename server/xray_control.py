@@ -78,13 +78,20 @@ class XrayController:
         runner: Callable[..., Any] = subprocess.run,
         *,
         flow: str = "",
+        extra_inbound_tags: tuple[str, ...] = (),
         timeout: float = 10.0,
     ) -> None:
         if not executable or not api_address or not inbound_tag:
             raise ValueError("executable, api_address and inbound_tag are required")
+        extra = tuple(tag for tag in extra_inbound_tags if tag)
+        if inbound_tag in extra or len(set(extra)) != len(extra):
+            raise ValueError("inbound tags must be distinct")
         self.executable = executable
         self.api_address = api_address
         self.inbound_tag = inbound_tag
+        # Inbounds that carry the same accounts over another transport (WebSocket + TLS).
+        # Vision flow only exists on raw TCP: these never get it.
+        self.extra_inbound_tags = extra
         self.runner = runner
         self.flow = flow
         self.timeout = timeout
@@ -102,20 +109,39 @@ class XrayController:
         return mark
 
     def add_user(self, uuid: str, email: str) -> None:
-        """Add a VLESS client; UUID only appears in the private temp config.
+        """Add a VLESS client to every managed inbound; UUID only appears in private temp configs.
 
-        Xray builds this snippet as a complete inbound before reading its users,
+        Xray builds each snippet as a complete inbound before reading its users,
         so `port` and `decryption` are mandatory although the live inbound keeps
         its own values. The flow must equal the one sent to the app, otherwise
-        Xray refuses every connection of the account.
+        Xray refuses every connection of the account. If one inbound refuses the
+        account, those that already took it give it back.
         """
         self._validate_text(uuid, "uuid")
         self._validate_text(email, "email")
+        added: list[str] = []
+        try:
+            for tag in self.inbound_tags:
+                self._add_user_to(tag, uuid, email, self.flow if tag == self.inbound_tag else "")
+                added.append(tag)
+        except Exception:
+            for tag in added:
+                try:
+                    self._remove_user_from(tag, email)
+                except Exception:
+                    _LOG.error("Xray rollback incomplete")
+            raise
+
+    @property
+    def inbound_tags(self) -> tuple[str, ...]:
+        return (self.inbound_tag, *self.extra_inbound_tags)
+
+    def _add_user_to(self, tag: str, uuid: str, email: str, flow: str) -> None:
         client = {"id": uuid, "email": email}
-        if self.flow:
-            client["flow"] = self.flow
+        if flow:
+            client["flow"] = flow
         config = {"inbounds": [{
-            "tag": self.inbound_tag,
+            "tag": tag,
             "port": _ADU_INBOUND_PORT,
             "protocol": "vless",
             "settings": {"clients": [client], "decryption": "none"},
@@ -124,13 +150,17 @@ class XrayController:
         self._require_user_change("adu", result, _config_sensitive_values(config))
 
     def remove_user(self, email: str) -> None:
-        """Remove a VLESS client; a client Xray no longer knows is already removed."""
+        """Remove a VLESS client everywhere; a client Xray no longer knows is already removed."""
         self._validate_text(email, "email")
+        for tag in self.inbound_tags:
+            self._remove_user_from(tag, email)
+
+    def _remove_user_from(self, tag: str, email: str) -> None:
         argv = [
             self.executable, "api", "rmu", "--server", self.api_address,
-            "--tag", self.inbound_tag, email,
+            "--tag", tag, email,
         ]
-        sensitive = (self.inbound_tag, email)
+        sensitive = (tag, email)
         result = self._invoke("rmu", argv, sensitive_values=sensitive)
         output = self._stdout(result)
         if re.search(rf"User {re.escape(email)} not found", output, re.IGNORECASE):
@@ -138,13 +168,23 @@ class XrayController:
         self._require_user_change("rmu", result, sensitive)
 
     def list_users(self) -> set[str]:
-        """Return the emails currently known by the live inbound."""
+        """Return the emails present in every managed inbound.
+
+        An account missing from one of them counts as absent, so that the caller
+        provisions it again everywhere.
+        """
+        users = self._list_users_of(self.inbound_tag)
+        for tag in self.extra_inbound_tags:
+            users &= self._list_users_of(tag)
+        return users
+
+    def _list_users_of(self, tag: str) -> set[str]:
         argv = [
             self.executable, "api", "inbounduser", "--server", self.api_address,
-            "--tag", self.inbound_tag,
+            "--tag", tag,
         ]
         output = self._stdout(
-            self._invoke("inbounduser", argv, sensitive_values=(self.inbound_tag,))
+            self._invoke("inbounduser", argv, sensitive_values=(tag,))
         ).strip()
         if not output:
             return set()

@@ -92,15 +92,15 @@ internal object XrayConfig {
         val port = profile.optInt("serverPort", 0)
         val uuid = profile.optString("uuid").trim()
         val serverName = profile.optString("serverName").trim()
-        val publicKey = profile.optString("publicKey").trim()
         val flow = profile.optString("flow").trim()
+        val webSocket = profile.optString("transport").trim() == "ws"
         require(serverAddress.isNotEmpty()) { "Adresse du serveur absente" }
         require(port in 1..65535) { "Port du serveur invalide" }
         require(runCatching { UUID.fromString(uuid) }.isSuccess) { "Identifiant de compte invalide" }
-        require(serverName.isNotEmpty() && publicKey.isNotEmpty()) { "Profil Reality incomplet" }
 
         val user = JSONObject().put("id", uuid).put("encryption", "none")
-        if (flow.isNotEmpty()) user.put("flow", flow)
+        // Vision only exists on raw TCP: a WebSocket account never carries it.
+        if (flow.isNotEmpty() && !webSocket) user.put("flow", flow)
 
         return JSONObject()
             .put("tag", PROXY_TAG)
@@ -117,19 +117,46 @@ internal object XrayConfig {
                     )
                 )
             )
+            .put("streamSettings", if (webSocket) webSocketStream(profile, serverName) else realityStream(profile, serverName))
+    }
+
+    private fun realityStream(profile: JSONObject, serverName: String): JSONObject {
+        val publicKey = profile.optString("publicKey").trim()
+        require(serverName.isNotEmpty() && publicKey.isNotEmpty()) { "Profil Reality incomplet" }
+        return JSONObject()
+            .put("network", "raw")
+            .put("security", "reality")
             .put(
-                "streamSettings",
+                "realitySettings",
                 JSONObject()
-                    .put("network", "raw")
-                    .put("security", "reality")
-                    .put(
-                        "realitySettings",
-                        JSONObject()
-                            .put("fingerprint", profile.optString("fingerprint").trim().ifEmpty { "chrome" })
-                            .put("serverName", serverName)
-                            .put("publicKey", publicKey)
-                            .put("shortId", profile.optString("shortId").trim())
-                    )
+                    .put("fingerprint", profile.optString("fingerprint").trim().ifEmpty { "chrome" })
+                    .put("serverName", serverName)
+                    .put("publicKey", publicKey)
+                    .put("shortId", profile.optString("shortId").trim())
             )
+    }
+
+    /**
+     * VLESS over WebSocket inside real TLS, as a web page would be fetched: the server's
+     * certificate is checked against the phone's trusted authorities, never skipped.
+     */
+    private fun webSocketStream(profile: JSONObject, serverName: String): JSONObject {
+        val path = profile.optString("path").trim()
+        val host = profile.optString("host").trim().ifEmpty { serverName }
+        require(serverName.isNotEmpty()) { "Nom TLS du serveur absent" }
+        require(path.startsWith("/")) { "Chemin WebSocket invalide" }
+        require(profile.optString("security").trim() == "tls") { "Le WebSocket doit passer par TLS" }
+        return JSONObject()
+            .put("network", "ws")
+            .put("security", "tls")
+            .put(
+                "tlsSettings",
+                JSONObject()
+                    .put("serverName", serverName)
+                    .put("fingerprint", profile.optString("fingerprint").trim().ifEmpty { "chrome" })
+                    // nginx carries WebSocket over HTTP/1.1 only.
+                    .put("alpn", JSONArray().put("http/1.1"))
+            )
+            .put("wsSettings", JSONObject().put("path", path).put("host", host))
     }
 }

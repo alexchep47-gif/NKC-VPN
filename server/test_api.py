@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from server.api import (
+    ConfigurationError,
     Settings,
     _reapply_shaping,
     _sync_usage,
@@ -106,6 +107,40 @@ class SettingsDefaultsTests(unittest.TestCase):
 
         self.assertEqual(settings.xray_api_address, "127.0.0.1:12345")
         self.assertEqual(settings.xray_inbound_tag, "custom-inbound")
+        self.assertFalse(settings.ws_enabled)
+        self.assertEqual(settings.ws_routes(), [])
+
+    def test_websocket_routes_come_from_environment(self):
+        with tempfile.TemporaryDirectory() as data_dir, patch.dict(
+            "os.environ",
+            {
+                "NKC_DATA_DIR": data_dir,
+                "NKC_WS_INBOUND_TAG": "nkc-ws",
+                "NKC_WS_HOST": "ws.example.invalid",
+                "NKC_WS_PATH": "/abc123",
+            },
+            clear=True,
+        ):
+            settings = Settings.from_env()
+        self.assertTrue(settings.ws_enabled)
+        self.assertEqual(settings.ws_ports, (("orange", 80), ("mtn", 443)))
+        routes = settings.ws_routes()
+        self.assertEqual([(r["id"], r["label"], r["serverPort"]) for r in routes],
+                         [("orange", "Orange", 80), ("mtn", "MTN", 443)])
+        for route in routes:
+            self.assertEqual(route["transport"], "ws")
+            self.assertEqual(route["security"], "tls")
+            self.assertEqual(route["serverName"], "ws.example.invalid")
+            self.assertEqual(route["path"], "/abc123")
+            self.assertEqual(route["flow"], "")
+
+    def test_invalid_websocket_settings_are_refused(self):
+        for env in ({"NKC_WS_PATH": "no-slash"}, {"NKC_WS_PORTS": "orange:99999"},
+                    {"NKC_WS_PORTS": "orange"}, {"NKC_WS_PORTS": "a:80,a:443"}):
+            with self.subTest(env=env), tempfile.TemporaryDirectory() as data_dir, patch.dict(
+                "os.environ", {"NKC_DATA_DIR": data_dir, **env}, clear=True
+            ), self.assertRaises(ConfigurationError):
+                Settings.from_env()
 
 
 class ApiIntegrationTests(unittest.TestCase):
@@ -231,6 +266,34 @@ class ApiIntegrationTests(unittest.TestCase):
         self.assertEqual(saved["xray_active"], 0)
         self.assertNotIn(email, self.xray.users)
         self.assertIn(mark, self.shaper.removed)
+
+    def test_profile_offers_websocket_routes_with_the_same_account(self):
+        self.client.__exit__(None, None, None)
+        settings = replace(self.settings, ws_inbound_tag="nkc-ws", ws_host="ws.example.invalid",
+                           ws_path="/p4th", ws_ports=(("orange", 80), ("mtn", 443)))
+        self.client = TestClient(create_app(settings, xray_controller=self.xray,
+                                            traffic_shaper=self.shaper, run_usage_worker=False))
+        self.client.__enter__()
+        login = self.client.post("/admin/login", json={"username": "admin", "password": ADMIN_PASSWORD})
+        self.admin_headers = {"Authorization": f"Bearer {login.json()['accessToken']}"}
+        client_headers = self.create_client_session()
+        self.activate()
+        response = self.client.post("/v1/profile", headers=client_headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        profile = response.json()["profile"]
+        self.assertEqual(profile["security"], "reality")
+        routes = {route["id"]: route for route in profile["routes"]}
+        self.assertEqual(routes["orange"]["serverPort"], 80)
+        self.assertEqual(routes["mtn"]["serverPort"], 443)
+        self.assertEqual(routes["orange"]["uuid"], profile["uuid"])
+        self.assertEqual(routes["mtn"]["path"], "/p4th")
+        self.assertEqual(self.client.get("/health").json()["routes"], ["orange", "mtn"])
+
+    def test_profile_without_websocket_has_no_routes(self):
+        client_headers = self.create_client_session()
+        self.activate()
+        profile = self.client.post("/v1/profile", headers=client_headers).json()["profile"]
+        self.assertEqual(profile["routes"], [])
 
     def _exhaust(self, client_headers):
         with connect_database(self.settings.database_path) as connection:

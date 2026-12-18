@@ -106,6 +106,12 @@ class Settings:
     xray_executable: str = ""
     xray_api_address: str = "127.0.0.1:62789"
     xray_inbound_tag: str = "in-443-tcp"
+    # Second way in, for networks that only let web traffic through: VLESS over
+    # WebSocket + TLS behind nginx, offered on several public ports.
+    ws_inbound_tag: str = ""
+    ws_host: str = ""
+    ws_path: str = ""
+    ws_ports: tuple[tuple[str, int], ...] = ()
     admin_user: str = ""
     admin_password_hash: str = ""
     admin_user_2: str = ""
@@ -134,6 +140,9 @@ class Settings:
             raise ConfigurationError("NKC_SERVER_PORT hors limites")
         if not 10 <= sync_seconds <= 3600:
             raise ConfigurationError("NKC_QUOTA_SYNC_SECONDS doit être entre 10 et 3600")
+        ws_path = os.getenv("NKC_WS_PATH", "").strip()
+        if ws_path and (not ws_path.startswith("/") or any(c.isspace() for c in ws_path)):
+            raise ConfigurationError("NKC_WS_PATH doit commencer par / et ne contenir aucun espace")
         return cls(
             data_dir=data_dir,
             database_path=database_path,
@@ -146,6 +155,10 @@ class Settings:
             xray_executable=os.getenv("NKC_XRAY_EXECUTABLE", "").strip(),
             xray_api_address=os.getenv("NKC_XRAY_API_ADDRESS", "127.0.0.1:62789").strip(),
             xray_inbound_tag=os.getenv("NKC_XRAY_INBOUND_TAG", "in-443-tcp").strip(),
+            ws_inbound_tag=os.getenv("NKC_WS_INBOUND_TAG", "").strip(),
+            ws_host=os.getenv("NKC_WS_HOST", "").strip(),
+            ws_path=ws_path,
+            ws_ports=parse_ws_ports(os.getenv("NKC_WS_PORTS", "orange:80,mtn:443")),
             admin_user=os.getenv("NKC_ADMIN_USER", "").strip(),
             admin_password_hash=os.getenv("NKC_ADMIN_PASSWORD_HASH", "").strip(),
             admin_user_2=os.getenv("NKC_ADMIN_USER_2", "").strip(),
@@ -171,6 +184,57 @@ class Settings:
             missing.append("NKC_REALITY_SHORT_ID")
         if missing:
             raise ConfigurationError("Profil Xray incomplet: " + ", ".join(missing))
+
+    @property
+    def ws_enabled(self) -> bool:
+        return bool(self.ws_inbound_tag and self.ws_host and self.ws_path and self.ws_ports)
+
+    def ws_routes(self) -> list[dict[str, Any]]:
+        """Ways in over WebSocket + TLS, one per public port (e.g. Orange on 80, MTN on 443)."""
+        if not self.ws_enabled:
+            return []
+        return [
+            {
+                "id": name,
+                "label": WS_ROUTE_LABELS.get(name, name.upper()),
+                "protocol": "vless",
+                "serverHost": self.ws_host,
+                "serverPort": port,
+                "flow": "",
+                "security": "tls",
+                "serverName": self.ws_host,
+                "fingerprint": "chrome",
+                "transport": "ws",
+                "path": self.ws_path,
+                "host": self.ws_host,
+                "allowInsecure": False,
+            }
+            for name, port in self.ws_ports
+        ]
+
+
+WS_ROUTE_LABELS = {"orange": "Orange", "mtn": "MTN"}
+
+
+def parse_ws_ports(raw: str) -> tuple[tuple[str, int], ...]:
+    """« orange:80,mtn:443 » → (("orange", 80), ("mtn", 443))."""
+    routes: list[tuple[str, int]] = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        name, sep, port_text = item.partition(":")
+        name = name.strip().lower()
+        if not sep or not re.fullmatch(r"[a-z0-9_-]{1,20}", name):
+            raise ConfigurationError("NKC_WS_PORTS attend « nom:port,nom:port »")
+        try:
+            port = int(port_text)
+        except ValueError:
+            raise ConfigurationError("NKC_WS_PORTS : port invalide") from None
+        if not 1 <= port <= 65535 or any(name == known for known, _ in routes):
+            raise ConfigurationError("NKC_WS_PORTS : port hors limites ou nom en double")
+        routes.append((name, port))
+    return tuple(routes)
 
 
 def normalize_token(raw: str) -> str:
@@ -843,6 +907,7 @@ def create_app(
             api_address=current.xray_api_address,
             inbound_tag=current.xray_inbound_tag,
             flow=current.xray_flow,
+            extra_inbound_tags=(current.ws_inbound_tag,) if current.ws_enabled else (),
         )
     if traffic_shaper is None and current.uplink_interface:
         from .traffic_shaper import LinuxTrafficShaper
@@ -939,6 +1004,7 @@ def create_app(
             "ok": True,
             "service": "nkc-vpn-api",
             "protocol": "vless-reality" if xray_controller is not None else "unconfigured",
+            "routes": [name for name, _ in current.ws_ports] if current.ws_enabled else [],
         }
 
     @app.post("/v1/session")
@@ -1137,6 +1203,10 @@ def create_app(
                 "transport": "tcp",
                 "allowInsecure": False,
                 "expiresAt": row["expires_at"],
+                # Other ways in, same account. Older apps ignore this list.
+                "routes": [
+                    {**route, "uuid": str(locked["xray_uuid"])} for route in current.ws_routes()
+                ],
             },
             "bandwidthLimited": limited,
             "entitlement": entitlement,

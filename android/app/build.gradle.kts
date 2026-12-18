@@ -62,6 +62,12 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.all {
+            it.systemProperty("nkc.configDir", layout.buildDirectory.dir("xray-configs").get().asFile.path)
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -88,6 +94,9 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation(files("libs/libXray.aar"))
     implementation("androidx.core:core:1.13.1")
+    // JVM tests of XrayConfig: the real org.json instead of Android's empty stubs.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

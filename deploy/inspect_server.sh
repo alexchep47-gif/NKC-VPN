@@ -10,6 +10,7 @@ set -Euo pipefail
 XUI_DB="${XUI_DB:-/etc/x-ui/x-ui.db}"
 API_DOMAIN="${API_DOMAIN:-api.nkc-vpn.online}"
 SITE_DOMAIN="${SITE_DOMAIN:-nkc-vpn.online}"
+WS_DOMAIN="${WS_DOMAIN:-nkcvpn.nkc-vpn.online}"
 
 hide_ips() { sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g; s/\[[0-9a-fA-F:]+\]/[<ipv6>]/g'; }
 section() { printf '\n===== %s =====\n' "$1"; }
@@ -109,6 +110,47 @@ if command -v nginx >/dev/null; then
 else
   echo "nginx absent"
 fi
+
+section "Port 80 et accès WebSocket (${WS_DOMAIN})"
+# Les chemins des locations ne sont jamais affichés : seulement leur empreinte.
+nginx -T 2>/dev/null | awk '
+  /^# configuration file / { file = $4 }
+  /^[[:space:]]*(stream|http)[[:space:]]*\{/ { print "bloc " $1 " dans " file }
+  /^[[:space:]]*listen[[:space:]]/ && /(^|[^0-9])80([^0-9]|$)/ { gsub(/^[[:space:]]+/, ""); print file ": " $0 }
+'
+echo "--- locations du site ${WS_DOMAIN} (chemins masqués)"
+nginx -T 2>/dev/null | awk -v d="$WS_DOMAIN" '
+  /^[[:space:]]*server[[:space:]]*\{/ { inblock = 1; depth = 0; buf = "" }
+  inblock { buf = buf "\n" $0; depth += gsub(/\{/, "{"); depth -= gsub(/\}/, "}");
+            if (depth == 0) { if (buf ~ ("server_name[^;]*" d)) print buf; inblock = 0 } }
+' | python3 -c '
+import hashlib, re, sys
+for line in sys.stdin:
+    s = line.strip()
+    m = re.match(r"location\s+(\S+\s+)?(\S+)\s*\{", s)
+    if m:
+        print("  location", (m.group(1) or "").strip(), "#" + hashlib.sha256(m.group(2).encode()).hexdigest()[:8], "(longueur %d)" % len(m.group(2)))
+    elif re.match(r"(listen|proxy_pass|proxy_http_version|proxy_set_header\s+(Upgrade|Connection)|return|http2)\b", s):
+        print("   ", re.sub(r"([0-9]{1,3}\.){3}[0-9]{1,3}", "<ip>", s))
+'
+echo "--- écoute IPv6 sur 80 : $(ss -ltnH 'sport = :80' | grep -c '\[' || true) ; IPv4 : $(ss -ltnH 'sport = :80' | grep -vc '\[' || true)"
+echo "--- 3x-ui : inbounds sur 127.0.0.1:10081/10082"
+sqlite3 -readonly "$XUI_DB" "SELECT id, tag, protocol, port, listen, enable FROM inbounds WHERE port IN (10081, 10082);" 2>/dev/null | hide_ips || true
+echo "--- certificats Let's Encrypt (méthode de renouvellement)"
+for conf in /etc/letsencrypt/renewal/*.conf; do
+  [[ -f "$conf" ]] || continue
+  printf '%s : %s %s\n' "$(basename "$conf" .conf)" \
+    "$(sed -n 's/^authenticator *= *//p' "$conf")" "$(sed -n 's/^http01_port *= *//p' "$conf")"
+  domain="$(basename "$conf" .conf)"
+  [[ -f "/etc/letsencrypt/live/$domain/cert.pem" ]] && \
+    echo "  expire : $(openssl x509 -enddate -noout -in "/etc/letsencrypt/live/$domain/cert.pem" | cut -d= -f2)"
+done
+systemctl list-timers 2>/dev/null | grep -i certbot | awk '{print "  minuterie :", $NF}' || true
+echo "--- TLS de ${WS_DOMAIN} sur 127.0.0.1:443"
+echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$WS_DOMAIN" 2>/dev/null \
+  | openssl x509 -noout -subject -ext subjectAltName -enddate 2>/dev/null | hide_ips || echo "aucun certificat"
+echo "--- version nginx : $(nginx -v 2>&1 | cut -d/ -f2)"
+nginx -V 2>&1 | grep -oE -- '--with-stream_ssl_preread_module|--with-stream=dynamic|--with-stream\b' | sort -u | tr '\n' ' '; echo
 
 section "TLS 1.3 de ${SITE_DOMAIN} sur ce serveur (cible Reality possible)"
 if echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$SITE_DOMAIN" -tls1_3 >/dev/null 2>&1; then

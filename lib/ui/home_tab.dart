@@ -7,6 +7,8 @@ import '../l10n/app_strings.dart';
 import '../services/bandwidth_monitor.dart';
 import '../services/nkc_api_client.dart';
 import '../services/notification_service.dart';
+import '../services/settings_store.dart';
+import '../services/vpn_route.dart';
 import '../services/vpn_service.dart';
 import 'bandwidth_wave.dart';
 import 'plan_confirm.dart';
@@ -194,7 +196,27 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
       if (rawProfile is! Map<String, dynamic>) {
         throw const NkcApiException(502, 'Profil Xray invalide.');
       }
-      final started = await _vpnService.connect(rawProfile);
+      final store = SettingsStore.instance;
+      final candidates = candidateProfiles(
+        rawProfile,
+        VpnRoute.parse(store.vpnRoute),
+        lastWorking: store.lastWorkingRoute,
+      );
+      var started = false;
+      for (final candidate in candidates) {
+        if (!mounted) return;
+        if (candidates.length > 1) {
+          setState(() => _vpnStatusMessage = S.isEn
+              ? 'Trying ${VpnRoute.parse(candidate.id).label(true)}…'
+              : 'Essai : ${VpnRoute.parse(candidate.id).label(false)}…');
+        }
+        started = await _vpnService.connect(candidate.profile);
+        if (started) {
+          await store.setLastWorkingRoute(candidate.id);
+          if (mounted) setState(() => _vpnStatusMessage = null);
+          break;
+        }
+      }
       if (!started) {
         final detail = _vpnService.errorMessage;
         throw NkcApiException(
@@ -343,7 +365,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                     connected
                         ? S.connected
                         : _vpnActionInProgress
-                            ? S.connecting
+                            ? (_vpnStatusMessage ?? S.connecting)
                             : (_vpnStatusMessage ?? S.disconnected),
                     textAlign: TextAlign.center,
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: titleColor),

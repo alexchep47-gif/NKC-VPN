@@ -159,5 +159,72 @@ class XrayControllerTests(unittest.TestCase):
         self.assertFalse(self.runner.calls[-1][1]["shell"])
 
 
+class ScriptedRunner(FakeRunner):
+    """Answers each Xray command by tag, like one live Xray with several inbounds."""
+
+    def __init__(self, fail_tag=None):
+        super().__init__()
+        self.fail_tag = fail_tag
+        self.users = {}
+
+    def __call__(self, argv, **kwargs):
+        super().__call__(argv, **kwargs)
+        command = argv[2]
+        if command == "adu":
+            inbound = self.configs[-1][1]["inbounds"][0]
+            tag = inbound["tag"]
+            if tag == self.fail_tag:
+                return SimpleNamespace(returncode=1, stdout="", stderr="inbound not found")
+            for client in inbound["settings"]["clients"]:
+                self.users.setdefault(tag, {})[client["email"]] = client
+            return SimpleNamespace(returncode=0, stdout="Added 1 user(s) in total.", stderr="")
+        tag = argv[argv.index("--tag") + 1]
+        if command == "rmu":
+            if self.users.get(tag, {}).pop(argv[-1], None) is None:
+                return SimpleNamespace(returncode=0, stdout=f"User {argv[-1]} not found", stderr="")
+            return SimpleNamespace(returncode=0, stdout="Removed 1 user(s) in total.", stderr="")
+        users = [{"email": email} for email in self.users.get(tag, {})]
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"users": users}), stderr="")
+
+
+class SeveralInboundsTests(unittest.TestCase):
+    def controller(self, runner):
+        return XrayController(
+            "/opt/xray", "127.0.0.1:62789", "nkc-reality", runner=runner,
+            flow="xtls-rprx-vision", extra_inbound_tags=("nkc-ws",),
+        )
+
+    def test_account_goes_to_every_inbound_with_vision_only_on_reality(self):
+        runner = ScriptedRunner()
+        xray = self.controller(runner)
+        xray.add_user("uuid-1", "acct-1")
+        self.assertEqual(runner.users["nkc-reality"]["acct-1"]["flow"], "xtls-rprx-vision")
+        self.assertNotIn("flow", runner.users["nkc-ws"]["acct-1"])
+        self.assertEqual(runner.users["nkc-ws"]["acct-1"]["id"], "uuid-1")
+        self.assertEqual(xray.list_users(), {"acct-1"})
+        xray.remove_user("acct-1")
+        self.assertEqual(runner.users, {"nkc-reality": {}, "nkc-ws": {}})
+        # Already gone everywhere: removing again is not an error.
+        xray.remove_user("acct-1")
+
+    def test_account_missing_from_one_inbound_counts_as_absent(self):
+        runner = ScriptedRunner()
+        xray = self.controller(runner)
+        xray.add_user("uuid-1", "acct-1")
+        runner.users["nkc-ws"].clear()
+        self.assertEqual(xray.list_users(), set())
+
+    def test_refusal_by_second_inbound_takes_the_account_back_from_the_first(self):
+        runner = ScriptedRunner(fail_tag="nkc-ws")
+        xray = self.controller(runner)
+        with self.assertRaises(XrayCommandError):
+            xray.add_user("uuid-1", "acct-1")
+        self.assertEqual(runner.users.get("nkc-reality"), {})
+
+    def test_inbound_tags_must_differ(self):
+        with self.assertRaises(ValueError):
+            XrayController("/opt/xray", "127.0.0.1:62789", "a", extra_inbound_tags=("a",))
+
+
 if __name__ == "__main__":
     unittest.main()
