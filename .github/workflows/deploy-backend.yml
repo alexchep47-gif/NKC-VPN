@@ -165,7 +165,7 @@ jobs:
         run: |
           [[ "$VPS_USER" == root ]] && sudo_cmd="" || sudo_cmd="sudo"
           echo "SUDO=$sudo_cmd" >> "$GITHUB_ENV"
-          tar -czf - deploy server/*.py server/requirements.txt \
+          tar -czf - deploy server/*.py server/requirements.txt server/pwa assets/prices.json \
             | ssh vps "$sudo_cmd rm -rf $REMOTE_DIR && $sudo_cmd install -d -m 0700 $REMOTE_DIR && $sudo_cmd tar -xzf - -C $REMOTE_DIR"
 
       - name: Inspect the server (changes nothing)
